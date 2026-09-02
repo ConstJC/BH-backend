@@ -11,13 +11,19 @@ import { Prisma } from '../../generated/prisma/client';
  */
 export type Money = Prisma.Decimal;
 
+/**
+ * What the helpers accept. Prisma 7 does not expose `Decimal.Value` as a
+ * namespace, and naming the accepted shapes explicitly is clearer anyway.
+ */
+export type MoneyInput = string | number | Money;
+
 const Decimal = Prisma.Decimal;
 
 /** Amounts settle to 2 decimal places; rates carry 4. */
 export const MONEY_SCALE = 2;
 export const RATE_SCALE = 4;
 
-export function money(value: Prisma.Decimal.Value): Money {
+export function money(value: MoneyInput): Money {
   return new Decimal(value);
 }
 
@@ -28,15 +34,15 @@ export function round(value: Money, scale = MONEY_SCALE): Money {
   return value.toDecimalPlaces(scale, Decimal.ROUND_HALF_UP);
 }
 
-export function add(...values: Prisma.Decimal.Value[]): Money {
+export function add(...values: MoneyInput[]): Money {
   return round(values.reduce<Money>((sum, v) => sum.plus(v), ZERO));
 }
 
-export function subtract(a: Prisma.Decimal.Value, b: Prisma.Decimal.Value): Money {
+export function subtract(a: MoneyInput, b: MoneyInput): Money {
   return round(new Decimal(a).minus(b));
 }
 
-export function multiply(a: Prisma.Decimal.Value, b: Prisma.Decimal.Value): Money {
+export function multiply(a: MoneyInput, b: MoneyInput): Money {
   return round(new Decimal(a).times(b));
 }
 
@@ -47,16 +53,16 @@ export function multiply(a: Prisma.Decimal.Value, b: Prisma.Decimal.Value): Mone
  * up a peso off — 142 kWh at ₱11.505 is ₱1633.71, not 142 × ₱11.51.
  */
 export function lineAmount(
-  quantity: Prisma.Decimal.Value,
-  unitRate: Prisma.Decimal.Value,
+  quantity: MoneyInput,
+  unitRate: MoneyInput,
 ): Money {
   return round(new Decimal(quantity).times(unitRate));
 }
 
 /** Divides, keeping rate precision — for per-day and per-slot splits. */
 export function divide(
-  a: Prisma.Decimal.Value,
-  b: Prisma.Decimal.Value,
+  a: MoneyInput,
+  b: MoneyInput,
   scale = RATE_SCALE,
 ): Money {
   const divisor = new Decimal(b);
@@ -73,7 +79,7 @@ export function divide(
  * 333.33 × 3 = ₱999.99. The remainder is distributed one centavo at a time to
  * the earliest shares, so a shared meter always bills exactly what it read.
  */
-export function splitEvenly(total: Prisma.Decimal.Value, parts: number): Money[] {
+export function splitEvenly(total: MoneyInput, parts: number): Money[] {
   if (!Number.isInteger(parts) || parts < 1) {
     throw new Error(`Cannot split money into ${parts} parts`);
   }
@@ -94,27 +100,27 @@ export function splitEvenly(total: Prisma.Decimal.Value, parts: number): Money[]
   return shares.map((share) => round(share));
 }
 
-export function isZero(value: Prisma.Decimal.Value): boolean {
+export function isZero(value: MoneyInput): boolean {
   return new Decimal(value).isZero();
 }
 
-export function isNegative(value: Prisma.Decimal.Value): boolean {
+export function isNegative(value: MoneyInput): boolean {
   return new Decimal(value).isNegative();
 }
 
-export function compare(a: Prisma.Decimal.Value, b: Prisma.Decimal.Value): number {
+export function compare(a: MoneyInput, b: MoneyInput): number {
   return new Decimal(a).comparedTo(b);
 }
 
-export function min(a: Prisma.Decimal.Value, b: Prisma.Decimal.Value): Money {
+export function min(a: MoneyInput, b: MoneyInput): Money {
   return new Decimal(a).lessThan(b) ? new Decimal(a) : new Decimal(b);
 }
 
-export function max(a: Prisma.Decimal.Value, b: Prisma.Decimal.Value): Money {
+export function max(a: MoneyInput, b: MoneyInput): Money {
   return new Decimal(a).greaterThan(b) ? new Decimal(a) : new Decimal(b);
 }
 
 /** For display and API responses; the database keeps the Decimal. */
-export function toNumber(value: Prisma.Decimal.Value): number {
+export function toNumber(value: MoneyInput): number {
   return new Decimal(value).toNumber();
 }

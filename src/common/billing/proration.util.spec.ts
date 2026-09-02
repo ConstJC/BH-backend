@@ -1,4 +1,4 @@
-import { add } from '../money/money.util';
+import { add, type Money } from '../money/money.util';
 import { firstPeriod, nextPeriod, periodContaining } from './billing-period.util';
 import { lateFee, prorateRent } from './proration.util';
 
@@ -109,7 +109,7 @@ describe('proration', () => {
 
   it('sums twelve full periods to exactly twelve months of rent', () => {
     let period = periodContaining(d('2026-01-01'), 1);
-    const amounts = [];
+    const amounts: Money[] = [];
     for (let i = 0; i < 12; i += 1) {
       amounts.push(
         prorateRent({ monthlyRent: '12000.00', period }).amount,

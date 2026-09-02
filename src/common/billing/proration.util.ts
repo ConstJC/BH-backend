@@ -6,7 +6,14 @@ import {
   isOnOrBefore,
   startOfDay,
 } from './billing-period.util';
-import { divide, lineAmount, type Money, money, round } from '../money/money.util';
+import {
+  divide,
+  lineAmount,
+  type Money,
+  money,
+  type MoneyInput,
+  round,
+} from '../money/money.util';
 
 /**
  * Proration for partial billing periods.
@@ -42,7 +49,7 @@ export type ProratedRent = {
  * of rent.
  */
 export function prorateRent(params: {
-  monthlyRent: Money | number | string;
+  monthlyRent: MoneyInput;
   period: BillingPeriod;
   /** Lease move-in, or the day rent starts accruing. */
   occupiedFrom?: Date | null;
@@ -51,7 +58,7 @@ export function prorateRent(params: {
   method?: ProrationMethod;
 }): ProratedRent {
   const { period, method = ProrationMethod.DAILY } = params;
-  const rent = money(params.monthlyRent as never);
+  const rent = money(params.monthlyRent);
 
   const periodStart = startOfDay(period.periodStart);
   const periodEnd = startOfDay(period.periodEnd);
@@ -117,21 +124,21 @@ export function prorateRent(params: {
  * merely passed its due date is never charged.
  */
 export function lateFee(params: {
-  overdueBalance: Money | number | string;
+  overdueBalance: MoneyInput;
   lateFeeType?: 'FLAT' | 'PERCENT' | null;
-  lateFeeValue?: Money | number | string | null;
+  lateFeeValue?: MoneyInput | null;
 }): Money {
   const { lateFeeType, lateFeeValue } = params;
   if (!lateFeeType || lateFeeValue == null) {
     return round(money(0));
   }
 
-  const balance = money(params.overdueBalance as never);
+  const balance = money(params.overdueBalance);
   if (balance.lessThanOrEqualTo(0)) {
     return round(money(0));
   }
 
   return lateFeeType === 'FLAT'
-    ? round(money(lateFeeValue as never))
-    : lineAmount(balance, divide(money(lateFeeValue as never), 100));
+    ? round(money(lateFeeValue))
+    : lineAmount(balance, divide(money(lateFeeValue), 100));
 }

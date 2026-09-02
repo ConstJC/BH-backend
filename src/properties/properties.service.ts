@@ -388,15 +388,49 @@ export class PropertiesService {
   }
 
   async findUnitById(unitId: string) {
-    const unit = await this.prisma.unit.findFirst({
-      where: { id: unitId, deletedAt: null },
+    const unit = await this.prisma.unit.findUnique({
+      where: { id: unitId },
       include: {
         property: { select: { id: true, propertyName: true } },
-        leases: {
-          where: { status: 'ACTIVE', deletedAt: null },
-          take: 1,
+        // Bed slots with the tenant currently in each one, so a boarding-house
+        // unit can be rendered without a query per bed.
+        slots: {
+          orderBy: { slotLabel: 'asc' },
           include: {
-            tenant: { select: { firstName: true, lastName: true } },
+            leases: {
+              where: { status: { in: ['PENDING_MOVE_IN', 'ACTIVE'] } },
+              take: 1,
+              select: {
+                id: true,
+                leaseNumber: true,
+                status: true,
+                startDate: true,
+                endDate: true,
+                tenant: { select: { id: true, firstName: true, lastName: true } },
+              },
+            },
+          },
+        },
+        // Live leases, not just ACTIVE: a committed lease holds the unit too.
+        leases: {
+          where: { status: { in: ['PENDING_MOVE_IN', 'ACTIVE'] } },
+          include: {
+            tenant: { select: { id: true, firstName: true, lastName: true } },
+            unitSlot: { select: { id: true, slotLabel: true } },
+          },
+        },
+        unitAddons: {
+          where: { OR: [{ effectiveUntil: null }, { effectiveUntil: { gte: new Date() } }] },
+          include: {
+            addonCatalog: {
+              select: {
+                id: true,
+                name: true,
+                category: true,
+                billingType: true,
+                unitOfMeasure: true,
+              },
+            },
           },
         },
       },
@@ -405,7 +439,13 @@ export class PropertiesService {
       throw new NotFoundException('Unit not found');
     }
 
-    return unit;
+    return {
+      ...unit,
+      slots: unit.slots.map(({ leases, ...slot }) => ({
+        ...slot,
+        currentLease: leases[0] ?? null,
+      })),
+    };
   }
 
   async updateUnit(unitId: string, userId: string, dto: UpdateUnitDto) {

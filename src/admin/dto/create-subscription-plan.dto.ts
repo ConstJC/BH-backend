@@ -15,7 +15,7 @@ export class CreateSubscriptionPlanDto {
 
   @IsNumber()
   @Min(0)
-  priceMonthly!: number;
+  priceAmount!: number;
 
   @IsInt()
   @Min(0)

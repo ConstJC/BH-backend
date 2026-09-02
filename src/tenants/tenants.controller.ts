@@ -23,7 +23,7 @@ import { UserTypes } from '../auth/decorators/user-type.decorator';
 import { UserType } from '../generated/prisma/client';
 import type { JwtPayload } from '../auth/types';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
-import { OrgMemberGuard } from '../property-groups/guards/org-member.guard';
+import { OrgScopeGuard } from '../common/guards/org-scope.guard';
 import { PlanAccessGuard } from '../access-control/plan-access.guard';
 import { RequireMenu } from '../access-control/decorators/require-menu.decorator';
 import { RequirePermission } from '../access-control/decorators/require-permission.decorator';
@@ -36,7 +36,7 @@ import { ListTenantsQueryDto } from './dto/list-tenants-query.dto';
 
 @ApiTags('Tenants')
 @Controller('property-groups/:pgId/tenants')
-@UseGuards(JwtAuthGuard, UserTypeGuard, OrgMemberGuard, PlanAccessGuard)
+@UseGuards(JwtAuthGuard, UserTypeGuard, OrgScopeGuard, PlanAccessGuard)
 @UserTypes(UserType.LANDLORD, UserType.SYSTEM_ADMIN)
 @ApiBearerAuth('JWT-auth')
 export class TenantsController {

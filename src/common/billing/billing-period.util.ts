@@ -153,9 +153,30 @@ export function periodsThrough(
   return periods;
 }
 
-/** Due date = period start + grace days. */
-export function dueDateFor(period: BillingPeriod, gracePeriodDays: number): Date {
-  return addDays(period.periodStart, gracePeriodDays);
+/**
+ * When the invoice is due: the day the period opens, plus any agreed offset.
+ *
+ * Grace is deliberately *not* folded in here. The spec treats them as two
+ * things — "set dueDate" happens at issue, and "grace period elapsed" is what
+ * moves an invoice to OVERDUE — and the tenant needs to see both: rent due on
+ * the 1st, late after the 4th. Folding grace into dueDate would show the
+ * tenant a due date four days later than the lease says.
+ */
+export function dueDateFor(
+  period: BillingPeriod,
+  dueDaysAfterPeriodStart = 0,
+): Date {
+  return addDays(period.periodStart, dueDaysAfterPeriodStart);
+}
+
+/**
+ * The first day an unpaid invoice counts as overdue: due date + grace days.
+ *
+ * The overdue scan compares against this, so it covers every unpaid issued
+ * invoice rather than only those whose billing day happens to be today.
+ */
+export function overdueOnOrAfter(dueDate: Date, gracePeriodDays: number): Date {
+  return addDays(dueDate, gracePeriodDays + 1);
 }
 
 /** The day a DRAFT invoice auto-issues, giving metered readings time to land. */

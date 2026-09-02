@@ -1,287 +1,575 @@
 import {
+  ConflictException,
   Injectable,
   NotFoundException,
-  ForbiddenException,
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
-import { AuditAction } from '../generated/prisma/client';
+import {
+  AuditAction,
+  NotificationType,
+  PaymentStatus,
+  Prisma,
+} from '../generated/prisma/client';
 import { createAuditTrail } from '../common/helpers/audit.helper';
-import { RecordManualPaymentDto } from './dto/record-manual-payment.dto';
-import { PaginationDto, PaginationMeta } from '../common/dto/pagination.dto';
+import type { PaginationMeta } from '../common/dto/pagination.dto';
+import { add, money, subtract } from '../common/money/money.util';
+import { InvoicesService } from '../billing/invoices.service';
+import {
+  type AllocationPlan,
+  planOldestFirst,
+  unallocatedAmount,
+  validatePlan,
+} from './payment-allocation';
+import type { RecordPaymentDto } from './dto/record-payment.dto';
+import type { ReallocatePaymentDto } from './dto/reallocate-payment.dto';
+import type { RejectPaymentDto } from './dto/reject-payment.dto';
+import type { RefundPaymentDto } from './dto/refund-payment.dto';
+import type { ListPaymentsQueryDto } from './dto/list-payments-query.dto';
 
+/**
+ * Payments are receipts, not bills.
+ *
+ * A Payment records money that actually arrived; what is owed lives on the
+ * invoice, and PaymentAllocation decides which invoice each peso settles. That
+ * separation is what makes partial payment, overpayment, refunds and a single
+ * payment covering several invoices expressible — none of which v2.1 could do,
+ * because a payments row was simultaneously the bill, the amount due, the
+ * amount paid and the status.
+ */
 @Injectable()
 export class PaymentsService {
-  constructor(private prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService) {}
 
-  async findAllByPropertyGroup(
-    pgId: string,
-    pagination: PaginationDto,
-    filters?: {
-      status?: string;
-      leaseId?: string;
-      dateFrom?: string;
-      dateTo?: string;
-    },
-  ) {
-    const { page = 1, limit = 20 } = pagination;
+  async findAll(query: ListPaymentsQueryDto) {
+    const { page = 1, limit = 20 } = query;
     const skip = (page - 1) * limit;
-    const where: any = { propertyGroupId: pgId, deletedAt: null };
-    if (filters?.status) where.status = filters.status;
-    if (filters?.leaseId) where.leaseId = filters.leaseId;
-    if (filters?.dateFrom || filters?.dateTo) {
-      where.dueDate = {};
-      if (filters.dateFrom) where.dueDate.gte = new Date(filters.dateFrom);
-      if (filters.dateTo) where.dueDate.lte = new Date(filters.dateTo);
-    }
-    const [items, total] = await Promise.all([
+
+    const where: Prisma.PaymentWhereInput = {
+      ...(query.status ? { status: query.status } : {}),
+      ...(query.method ? { method: query.method } : {}),
+      ...(query.leaseId ? { leaseId: query.leaseId } : {}),
+      ...(query.receivedFrom || query.receivedTo
+        ? {
+            receivedAt: {
+              ...(query.receivedFrom ? { gte: new Date(query.receivedFrom) } : {}),
+              ...(query.receivedTo ? { lte: new Date(query.receivedTo) } : {}),
+            },
+          }
+        : {}),
+    };
+
+    const [total, payments, confirmed] = await Promise.all([
+      this.prisma.payment.count({ where }),
       this.prisma.payment.findMany({
         where,
+        orderBy: [{ receivedAt: 'desc' }, { createdAt: 'desc' }],
         skip,
         take: limit,
-        orderBy: { dueDate: 'asc' },
         include: {
           lease: {
-            include: {
-              tenant: { select: { firstName: true, lastName: true } },
-              unit: {
-                select: {
-                  id: true,
-                  unitName: true,
-                  property: {
-                    select: {
-                      id: true,
-                      propertyName: true,
-                    },
-                  },
-                },
+            select: {
+              id: true,
+              leaseNumber: true,
+              tenant: { select: { id: true, firstName: true, lastName: true } },
+              unit: { select: { id: true, unitName: true } },
+              unitSlot: { select: { id: true, slotLabel: true } },
+            },
+          },
+          allocations: {
+            select: {
+              id: true,
+              amount: true,
+              invoice: {
+                select: { id: true, invoiceNumber: true, periodStart: true },
               },
             },
           },
         },
       }),
-      this.prisma.payment.count({ where }),
+      this.prisma.payment.aggregate({
+        where: { ...where, status: PaymentStatus.CONFIRMED },
+        _sum: { amount: true },
+      }),
     ]);
-    const meta: PaginationMeta = { page, limit, total };
-    return { data: items, meta };
-  }
 
-  async findOne(paymentId: string, userId: string) {
-    const payment = await this.prisma.payment.findFirst({
-      where: { id: paymentId, deletedAt: null },
-      include: {
-        lease: {
-          include: {
-            tenant: { include: { user: { select: { id: true } } } },
-            unit: { include: { property: true } },
-          },
-        },
-        paymentTransactions: true,
-      },
+    const data = payments.map((payment) => {
+      const allocated = add(...payment.allocations.map((a) => a.amount));
+      return {
+        ...payment,
+        allocatedAmount: Number(allocated),
+        unallocatedAmount: Number(subtract(payment.amount, allocated)),
+      };
     });
-    if (!payment) {
-      throw new NotFoundException('Payment not found');
-    }
-    const pgId = payment.propertyGroupId;
-    const isLandlord = await this.prisma.propertyGroupMember.findFirst({
-      where: { propertyGroupId: pgId, userId, deletedAt: null },
-    });
-    const isTenant = payment.lease.tenant.userId === userId;
-    if (!isLandlord && !isTenant) {
-      throw new ForbiddenException('You do not have access to this payment');
-    }
-    const addonBills = await this.prisma.leaseAddonBill.findMany({
-      where: {
-        leaseId: payment.leaseId,
-        periodStart: { lte: payment.periodEnd },
-        periodEnd: { gte: payment.periodStart },
-        deletedAt: null,
-      },
-      include: { unitAddon: { include: { addonCatalog: true } } },
-    });
-    return { ...payment, leaseAddonBills: addonBills };
-  }
 
-  async recordManualPayment(
-    paymentId: string,
-    userId: string,
-    dto: RecordManualPaymentDto,
-  ) {
-    const payment = await this.prisma.payment.findFirst({
-      where: { id: paymentId, deletedAt: null },
-      include: {
-        lease: {
-          include: {
-            tenant: { select: { userId: true } },
-            unit: { select: { unitName: true } },
-          },
-        },
-      },
-    });
-    if (!payment) {
-      throw new NotFoundException('Payment not found');
-    }
-    const member = await this.prisma.propertyGroupMember.findFirst({
-      where: {
-        propertyGroupId: payment.propertyGroupId,
-        userId,
-        deletedAt: null,
-      },
-    });
-    if (!member) {
-      throw new ForbiddenException('Not a member of this property group');
-    }
-    if (payment.status === 'PAID') {
-      throw new UnprocessableEntityException(
-        'Cannot modify a fully paid payment',
-      );
-    }
-    const amountDue = Number(payment.amountDue);
-    const currentPaid = Number(payment.amountPaid);
-    const newPaid = currentPaid + dto.amountPaid;
-    const status =
-      newPaid >= amountDue ? 'PAID' : newPaid > 0 ? 'PARTIAL' : payment.status;
-    const oldValues = {
-      amountPaid: payment.amountPaid,
-      status: payment.status,
+    const meta: PaginationMeta & Record<string, unknown> = {
+      page,
+      limit,
+      total,
+      totals: { confirmedReceived: Number(confirmed._sum.amount ?? 0) },
     };
-    const updated = await this.prisma.payment.update({
-      where: { id: paymentId },
-      data: {
-        amountPaid: newPaid,
-        status,
-        datePaid: dto.datePaid ? new Date(dto.datePaid) : undefined,
-        paymentMethod: dto.paymentMethod,
-        paymentDetails: (dto.paymentDetails ?? payment.paymentDetails) as any,
-      },
-    });
-    await createAuditTrail(this.prisma, {
-      userId,
-      action: AuditAction.UPDATE,
-      tableName: 'payments',
-      recordId: paymentId,
-      oldValues: oldValues as any,
-      newValues: {
-        amountPaid: updated.amountPaid,
-        status: updated.status,
-      } as any,
-    });
-    if (payment.lease.tenant.userId) {
-      await this.prisma.notification.create({
-        data: {
-          userId: payment.lease.tenant.userId,
-          propertyGroupId: payment.propertyGroupId,
-          type: 'PAYMENT_RECEIVED',
-          channel: 'in_app',
-          title: 'Payment received',
-          body: `Your payment of ${dto.amountPaid} for ${payment.lease.unit.unitName} has been recorded.`,
-        },
-      });
-    }
-    return updated;
+
+    return { data, meta };
   }
 
-  async generateMonthlyBills(): Promise<void> {
-    const today = new Date();
-    const dayOfMonth = today.getDate();
-    const leases = await this.prisma.lease.findMany({
-      where: {
-        status: 'ACTIVE',
-        deletedAt: null,
-        billingDay: dayOfMonth,
-      },
+  async findOne(paymentId: string) {
+    const payment = await this.prisma.payment.findUnique({
+      where: { id: paymentId },
       include: {
-        tenant: { select: { userId: true } },
-        unit: { select: { unitName: true } },
+        lease: {
+          select: {
+            id: true,
+            leaseNumber: true,
+            tenant: { select: { id: true, firstName: true, lastName: true } },
+            unit: { select: { id: true, unitName: true } },
+            unitSlot: { select: { id: true, slotLabel: true } },
+          },
+        },
+        allocations: {
+          include: {
+            invoice: {
+              select: {
+                id: true,
+                invoiceNumber: true,
+                periodStart: true,
+                periodEnd: true,
+                total: true,
+                status: true,
+              },
+            },
+          },
+        },
+        transactions: { orderBy: { createdAt: 'desc' } },
+        recordedByUser: { select: { id: true, firstName: true, lastName: true } },
+        confirmedByUser: { select: { id: true, firstName: true, lastName: true } },
       },
     });
-    const firstOfMonth = new Date(today.getFullYear(), today.getMonth(), 1);
-    const lastOfMonth = new Date(today.getFullYear(), today.getMonth() + 1, 0);
-    const dueDate = new Date(
-      today.getFullYear(),
-      today.getMonth(),
-      Math.min(dayOfMonth, lastOfMonth.getDate()),
-    );
 
-    for (const lease of leases) {
+    if (!payment) {
+      throw new NotFoundException('Payment not found');
+    }
+
+    const allocated = add(...payment.allocations.map((a) => a.amount));
+    return {
+      ...payment,
+      allocatedAmount: Number(allocated),
+      unallocatedAmount: Number(subtract(payment.amount, allocated)),
+    };
+  }
+
+  /**
+   * Records money received and allocates it.
+   *
+   * Auto-allocates oldest-issued-invoice-first unless explicit allocations are
+   * supplied. An Idempotency-Key makes a retry return the original receipt
+   * rather than recording the money twice.
+   */
+  async record(
+    pgId: string,
+    userId: string,
+    dto: RecordPaymentDto,
+    idempotencyKey?: string,
+  ) {
+    if (idempotencyKey) {
       const existing = await this.prisma.payment.findFirst({
-        where: {
-          leaseId: lease.id,
-          periodStart: firstOfMonth,
-          deletedAt: null,
-        },
+        where: { idempotencyKey },
+        select: { id: true },
       });
-      if (existing) continue;
-
-      await this.prisma.payment.create({
-        data: {
-          leaseId: lease.id,
-          propertyGroupId: lease.propertyGroupId,
-          periodStart: firstOfMonth,
-          periodEnd: lastOfMonth,
-          dueDate,
-          amountDue: lease.rentAmount,
-          status: 'UNPAID',
-        },
-      });
-      if (lease.tenant.userId) {
-        await this.prisma.notification.create({
-          data: {
-            userId: lease.tenant.userId,
-            propertyGroupId: lease.propertyGroupId,
-            type: 'PAYMENT_REMINDER',
-            channel: 'in_app',
-            title: `Rent due on ${dueDate.toISOString().slice(0, 10)}`,
-            body: `Your rent for ${lease.unit.unitName} is due.`,
-          },
-        });
+      if (existing) {
+        // A retry of a request that already succeeded is not an error.
+        return this.findOne(existing.id);
       }
     }
-  }
 
-  async markOverduePayments(): Promise<void> {
-    const leases = await this.prisma.lease.findMany({
-      where: { status: 'ACTIVE', deletedAt: null },
-      select: { id: true, gracePeriodDays: true },
+    const lease = await this.prisma.lease.findUnique({
+      where: { id: dto.leaseId },
+      select: {
+        id: true,
+        leaseNumber: true,
+        tenant: { select: { id: true, userId: true } },
+      },
     });
-    for (const lease of leases) {
-      const overdue = await this.prisma.payment.findMany({
-        where: {
-          leaseId: lease.id,
-          deletedAt: null,
-          status: { in: ['UNPAID', 'PARTIAL'] },
-          dueDate: {
-            lt: new Date(
-              Date.now() - lease.gracePeriodDays * 24 * 60 * 60 * 1000,
-            ),
-          },
-        },
+    if (!lease) {
+      throw new NotFoundException('Lease not found');
+    }
+
+    const org = await this.prisma.propertyGroup.findUniqueOrThrow({
+      where: { id: pgId },
+      select: { currencyCode: true },
+    });
+
+    const amount = money(dto.amount);
+    if (amount.lessThanOrEqualTo(0)) {
+      throw new UnprocessableEntityException('A payment must be a positive amount');
+    }
+
+    const payment = await this.prisma.$transaction(async (tx) => {
+      const created = await tx.payment.create({
+        data: {
+          leaseId: dto.leaseId,
+          amount,
+          // Read from the organization, never hardcoded.
+          currencyCode: org.currencyCode,
+          method: dto.method,
+          receivedAt: dto.receivedAt ? new Date(dto.receivedAt) : new Date(),
+          reference: dto.reference ?? null,
+          proofUrl: dto.proofUrl ?? null,
+          // Staff recording a payment confirm it in the same act; a
+          // tenant-uploaded proof arrives as PENDING_REVIEW instead.
+          status: PaymentStatus.CONFIRMED,
+          recordedBy: userId,
+          confirmedBy: userId,
+          idempotencyKey: idempotencyKey ?? null,
+        } as never,
       });
-      for (const p of overdue) {
-        await this.prisma.payment.update({
-          where: { id: p.id },
-          data: { status: 'OVERDUE' },
+
+      const plan: AllocationPlan[] = dto.allocations
+        ? dto.allocations.map((entry) => ({
+            invoiceId: entry.invoiceId,
+            amount: money(entry.amount),
+          }))
+        : await planOldestFirst(tx, dto.leaseId, amount);
+
+      if (dto.allocations) {
+        const problem = await validatePlan(tx, {
+          leaseId: dto.leaseId,
+          available: amount,
+          plan,
         });
-        const leaseWithTenant = await this.prisma.lease.findUnique({
-          where: { id: lease.id },
-          include: {
-            tenant: { select: { userId: true } },
-            unit: { select: { unitName: true } },
-          },
-        });
-        if (leaseWithTenant?.tenant.userId) {
-          await this.prisma.notification.create({
-            data: {
-              userId: leaseWithTenant.tenant.userId,
-              propertyGroupId: leaseWithTenant.propertyGroupId,
-              type: 'OVERDUE_ALERT',
-              channel: 'in_app',
-              title: 'Payment overdue',
-              body: `Your payment for ${leaseWithTenant.unit.unitName} is overdue.`,
-            },
+        if (problem) {
+          throw new UnprocessableEntityException({
+            code: 'INVALID_ALLOCATION',
+            message: problem,
           });
         }
       }
+
+      await this.applyAllocations(tx, {
+        paymentId: created.id,
+        propertyGroupId: pgId,
+        plan,
+        userId,
+      });
+
+      if (lease.tenant.userId) {
+        await tx.notification.create({
+          data: {
+            userId: lease.tenant.userId,
+            propertyGroupId: pgId,
+            type: NotificationType.PAYMENT_RECEIVED,
+            channel: 'EMAIL',
+            title: 'Payment received',
+            body:
+              `${org.currencyCode} ${amount.toFixed(2)} was received and applied to ` +
+              `your account for lease ${lease.leaseNumber}.`,
+            actionUrl: `/portal/payments/${created.id}`,
+          },
+        });
+      }
+
+      await createAuditTrail(tx as never, {
+        userId,
+        action: AuditAction.INSERT,
+        tableName: 'payments',
+        recordId: created.id,
+        newValues: created as never,
+      });
+
+      return created;
+    });
+
+    return this.findOne(payment.id);
+  }
+
+  /**
+   * Approves a tenant-submitted proof: PENDING_REVIEW → CONFIRMED, then
+   * allocates. The money only counts once a human has accepted the proof.
+   */
+  async confirm(pgId: string, paymentId: string, userId: string) {
+    const payment = await this.requirePayment(paymentId);
+
+    if (payment.status !== PaymentStatus.PENDING_REVIEW) {
+      throw new ConflictException({
+        code: 'PAYMENT_NOT_PENDING',
+        message: `Only a payment awaiting review can be confirmed; this one is ${payment.status}.`,
+      });
     }
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.payment.update({
+        where: { id: paymentId, version: payment.version },
+        data: {
+          status: PaymentStatus.CONFIRMED,
+          confirmedBy: userId,
+          version: { increment: 1 },
+        },
+      });
+
+      const available = await unallocatedAmount(tx, paymentId);
+      const plan = await planOldestFirst(tx, payment.leaseId, available);
+      await this.applyAllocations(tx, {
+        paymentId,
+        propertyGroupId: pgId,
+        plan,
+        userId,
+      });
+
+      await createAuditTrail(tx as never, {
+        userId,
+        action: AuditAction.UPDATE,
+        tableName: 'payments',
+        recordId: paymentId,
+        oldValues: { status: payment.status } as never,
+        newValues: { status: PaymentStatus.CONFIRMED } as never,
+      });
+    });
+
+    return this.findOne(paymentId);
+  }
+
+  /** Rejects a submitted proof, with a reason the tenant is told. */
+  async reject(paymentId: string, userId: string, dto: RejectPaymentDto) {
+    const payment = await this.requirePayment(paymentId);
+
+    if (payment.status !== PaymentStatus.PENDING_REVIEW) {
+      throw new ConflictException({
+        code: 'PAYMENT_NOT_PENDING',
+        message: `Only a payment awaiting review can be rejected; this one is ${payment.status}.`,
+      });
+    }
+
+    const lease = await this.prisma.lease.findUniqueOrThrow({
+      where: { id: payment.leaseId },
+      select: { leaseNumber: true, tenant: { select: { userId: true } } },
+    });
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.payment.update({
+        where: { id: paymentId, version: payment.version },
+        data: {
+          status: PaymentStatus.REJECTED,
+          rejectionReason: dto.reason,
+          version: { increment: 1 },
+        },
+      });
+
+      if (lease.tenant.userId) {
+        await tx.notification.create({
+          data: {
+            userId: lease.tenant.userId,
+            propertyGroupId: payment.propertyGroupId,
+            type: NotificationType.GENERAL,
+            channel: 'EMAIL',
+            title: 'Payment proof could not be accepted',
+            body: `Your submitted payment proof was not accepted: ${dto.reason}`,
+            actionUrl: `/portal/payments/${paymentId}`,
+          },
+        });
+      }
+
+      await createAuditTrail(tx as never, {
+        userId,
+        action: AuditAction.UPDATE,
+        tableName: 'payments',
+        recordId: paymentId,
+        oldValues: { status: payment.status } as never,
+        newValues: { status: PaymentStatus.REJECTED, reason: dto.reason } as never,
+      });
+    });
+
+    return this.findOne(paymentId);
+  }
+
+  /**
+   * Re-allocates a confirmed payment across invoices explicitly.
+   *
+   * Existing allocations are reversed and replaced in one transaction, and
+   * every touched invoice's status is recomputed — so moving money between
+   * invoices cannot leave one of them showing a stale balance.
+   */
+  async reallocate(
+    pgId: string,
+    paymentId: string,
+    userId: string,
+    dto: ReallocatePaymentDto,
+  ) {
+    const payment = await this.requirePayment(paymentId);
+
+    if (payment.status !== PaymentStatus.CONFIRMED) {
+      throw new ConflictException({
+        code: 'PAYMENT_NOT_CONFIRMED',
+        message: `Only a confirmed payment can be re-allocated; this one is ${payment.status}.`,
+      });
+    }
+
+    const plan: AllocationPlan[] = dto.allocations.map((entry) => ({
+      invoiceId: entry.invoiceId,
+      amount: money(entry.amount),
+    }));
+
+    await this.prisma.$transaction(async (tx) => {
+      const previous = await tx.paymentAllocation.findMany({
+        where: { paymentId },
+        select: { id: true, invoiceId: true },
+      });
+
+      // Clear first, so the over-allocation trigger evaluates the new plan on
+      // its own rather than the sum of old and new.
+      await tx.paymentAllocation.updateMany({
+        where: { paymentId },
+        data: { deletedAt: new Date() },
+      });
+
+      const problem = await validatePlan(tx, {
+        leaseId: payment.leaseId,
+        available: money(payment.amount),
+        plan,
+      });
+      if (problem) {
+        throw new UnprocessableEntityException({
+          code: 'INVALID_ALLOCATION',
+          message: problem,
+        });
+      }
+
+      await this.applyAllocations(tx, {
+        paymentId,
+        propertyGroupId: pgId,
+        plan,
+        userId,
+      });
+
+      // Invoices that lost an allocation need recomputing too.
+      const orphaned = previous
+        .map((row) => row.invoiceId)
+        .filter((id) => !plan.some((entry) => entry.invoiceId === id));
+      for (const invoiceId of orphaned) {
+        await InvoicesService.refreshStatus(tx, invoiceId);
+      }
+
+      await createAuditTrail(tx as never, {
+        userId,
+        action: AuditAction.UPDATE,
+        tableName: 'payment_allocations',
+        recordId: paymentId,
+        oldValues: { allocations: previous } as never,
+        newValues: {
+          allocations: plan.map((entry) => ({
+            invoiceId: entry.invoiceId,
+            amount: entry.amount.toString(),
+          })),
+        } as never,
+      });
+    });
+
+    return this.findOne(paymentId);
+  }
+
+  /**
+   * Refunds a payment: reverses its allocations and marks it REFUNDED.
+   *
+   * The outbound money path v2.1 had no way to express — with a payment row
+   * doubling as the bill, money could only ever flow one way. Reversing the
+   * allocations is what puts the balance back on the invoices, so the debt is
+   * owed again rather than the refund silently forgiving it.
+   */
+  async refund(paymentId: string, userId: string, dto: RefundPaymentDto) {
+    const payment = await this.requirePayment(paymentId);
+
+    if (payment.status !== PaymentStatus.CONFIRMED) {
+      throw new ConflictException({
+        code: 'PAYMENT_NOT_REFUNDABLE',
+        message: `Only a confirmed payment can be refunded; this one is ${payment.status}.`,
+      });
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      const allocations = await tx.paymentAllocation.findMany({
+        where: { paymentId },
+        select: { id: true, invoiceId: true, amount: true },
+      });
+
+      await tx.paymentAllocation.updateMany({
+        where: { paymentId },
+        data: { deletedAt: new Date() },
+      });
+
+      await tx.payment.update({
+        where: { id: paymentId, version: payment.version },
+        data: {
+          status: PaymentStatus.REFUNDED,
+          rejectionReason: dto.reason,
+          version: { increment: 1 },
+        },
+      });
+
+      // Every invoice the money had settled goes back to owing it.
+      for (const allocation of allocations) {
+        await InvoicesService.refreshStatus(tx, allocation.invoiceId);
+      }
+
+      await createAuditTrail(tx as never, {
+        userId,
+        action: AuditAction.UPDATE,
+        tableName: 'payments',
+        recordId: paymentId,
+        oldValues: {
+          status: payment.status,
+          allocations: allocations.map((a) => ({
+            invoiceId: a.invoiceId,
+            amount: a.amount.toString(),
+          })),
+        } as never,
+        newValues: {
+          status: PaymentStatus.REFUNDED,
+          reason: dto.reason,
+          reversedAllocations: allocations.length,
+        } as never,
+      });
+    });
+
+    return this.findOne(paymentId);
+  }
+
+  /**
+   * Writes allocation rows and refreshes each invoice's status.
+   *
+   * The over-allocation guarantee is the database trigger
+   * assert_allocation_within_payment — application code must not be the only
+   * thing standing between two concurrent allocations and a double credit.
+   */
+  private async applyAllocations(
+    tx: Prisma.TransactionClient,
+    params: {
+      paymentId: string;
+      propertyGroupId: string;
+      plan: AllocationPlan[];
+      userId: string;
+    },
+  ) {
+    const { paymentId, propertyGroupId, plan, userId } = params;
+
+    for (const entry of plan) {
+      await tx.paymentAllocation.create({
+        data: {
+          paymentId,
+          invoiceId: entry.invoiceId,
+          propertyGroupId,
+          amount: entry.amount,
+          allocatedBy: userId,
+        } as never,
+      });
+      await InvoicesService.refreshStatus(tx, entry.invoiceId);
+    }
+  }
+
+  private async requirePayment(paymentId: string) {
+    const payment = await this.prisma.payment.findUnique({
+      where: { id: paymentId },
+    });
+    if (!payment) {
+      throw new NotFoundException('Payment not found');
+    }
+    return payment;
   }
 }

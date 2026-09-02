@@ -1,22 +1,15 @@
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsDateString, IsOptional, IsString, IsIn } from 'class-validator';
+import { ApiPropertyOptional } from '@nestjs/swagger';
+import { IsOptional, IsString, MaxLength } from 'class-validator';
 
+/**
+ * Closing takes no deposit disposition: by this point the deposit ledger must
+ * already resolve to zero, and the endpoint returns 422 with the outstanding
+ * balance if it does not. v2.1 accepted a disposition here and discarded it.
+ */
 export class CloseLeaseDto {
-  @ApiProperty({ example: '2026-06-30' })
-  @IsDateString()
-  moveOutDate: string;
-
-  @ApiPropertyOptional({
-    example: 'REFUNDED',
-    enum: ['REFUNDED', 'FORFEITED', 'APPLIED_TO_RENT', 'OTHER'],
-  })
+  @ApiPropertyOptional({ description: 'Optional note recorded on the audit trail.' })
   @IsOptional()
   @IsString()
-  @IsIn(['REFUNDED', 'FORFEITED', 'APPLIED_TO_RENT', 'OTHER'])
-  depositDisposition?: string;
-
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsString()
+  @MaxLength(1000)
   notes?: string;
 }

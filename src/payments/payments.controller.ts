@@ -1,87 +1,132 @@
 import {
+  Body,
   Controller,
   Get,
-  Patch,
-  Body,
+  Headers,
   Param,
+  Post,
   Query,
   UseGuards,
 } from '@nestjs/common';
-import {
-  ApiTags,
-  ApiOperation,
-  ApiResponse,
-  ApiBearerAuth,
-} from '@nestjs/swagger';
+import { ApiBearerAuth, ApiHeader, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
-import { UserTypeGuard } from '../auth/guards/user-type.guard';
-import { UserTypes } from '../auth/decorators/user-type.decorator';
-import { UserType } from '../generated/prisma/client';
-import type { JwtPayload } from '../auth/types';
-import { CurrentUser } from '../auth/decorators/current-user.decorator';
-import { OrgMemberGuard } from '../property-groups/guards/org-member.guard';
-import { PlanAccessGuard } from '../access-control/plan-access.guard';
-import { RequireMenu } from '../access-control/decorators/require-menu.decorator';
-import { RequirePermission } from '../access-control/decorators/require-permission.decorator';
-import { MENU_CODES } from '../access-control/constants/menu-codes';
-import { PERMISSION_CODES } from '../access-control/constants/permission-codes';
+import { OrgScopeGuard } from '../common/guards/org-scope.guard';
+import { OrgRoleGuard } from '../property-groups/guards/org-role.guard';
+import { OrgRoles } from '../property-groups/decorators/org-roles.decorator';
+import { GetUser } from '../common/decorators/get-user.decorator';
 import { PaymentsService } from './payments.service';
 import { ListPaymentsQueryDto } from './dto/list-payments-query.dto';
-import { RecordManualPaymentDto } from './dto/record-manual-payment.dto';
+import { ReallocatePaymentDto } from './dto/reallocate-payment.dto';
+import { RecordPaymentDto } from './dto/record-payment.dto';
+import { RefundPaymentDto } from './dto/refund-payment.dto';
+import { RejectPaymentDto } from './dto/reject-payment.dto';
 
 @ApiTags('Payments')
-@Controller()
-@ApiBearerAuth('JWT-auth')
-@UseGuards(JwtAuthGuard)
+@ApiBearerAuth()
+@Controller('property-groups/:pgId/payments')
+@UseGuards(JwtAuthGuard, OrgScopeGuard, OrgRoleGuard)
 export class PaymentsController {
-  constructor(private readonly paymentsService: PaymentsService) {}
+  constructor(private readonly payments: PaymentsService) {}
 
-  @Get('property-groups/:pgId/payments')
-  @UseGuards(UserTypeGuard, OrgMemberGuard, PlanAccessGuard)
-  @UserTypes(UserType.LANDLORD, UserType.SYSTEM_ADMIN)
-  @RequireMenu(MENU_CODES.LANDLORD_PAYMENTS)
-  @RequirePermission(PERMISSION_CODES.PAYMENT_VIEW)
-  @ApiOperation({ summary: 'List payments for property group' })
-  @ApiResponse({ status: 200, description: 'Paginated list' })
-  @ApiResponse({ status: 403, description: 'Forbidden' })
-  async findAllByPropertyGroup(
-    @Param('pgId') pgId: string,
-    @Query() query: ListPaymentsQueryDto,
-  ) {
-    const { page, limit, status, leaseId, dateFrom, dateTo } = query;
-    return this.paymentsService.findAllByPropertyGroup(
-      pgId,
-      { page, limit },
-      { status, leaseId, dateFrom, dateTo },
-    );
-  }
-
-  @Get('payments/:id')
-  @ApiOperation({ summary: 'Get payment detail (landlord or tenant)' })
-  @ApiResponse({
-    status: 200,
-    description: 'Payment with addon bills and transactions',
+  @Get()
+  @OrgRoles('OWNER', 'ADMIN', 'STAFF')
+  @ApiOperation({
+    summary: 'List payments',
+    description:
+      'Filter by status, method, lease or date range. Each row reports how much ' +
+      'of the payment is allocated and how much is still unapplied.',
   })
-  @ApiResponse({ status: 403, description: 'Forbidden' })
-  @ApiResponse({ status: 404, description: 'Not found' })
-  async findOne(@Param('id') id: string, @CurrentUser() user: JwtPayload) {
-    return this.paymentsService.findOne(id, user.sub);
+  findAll(@Query() query: ListPaymentsQueryDto) {
+    return this.payments.findAll(query);
   }
 
-  @Patch('payments/:id/manual')
-  @UseGuards(UserTypeGuard, PlanAccessGuard)
-  @UserTypes(UserType.LANDLORD, UserType.SYSTEM_ADMIN)
-  @RequireMenu(MENU_CODES.LANDLORD_PAYMENTS)
-  @RequirePermission(PERMISSION_CODES.PAYMENT_RECORD_MANUAL)
-  @ApiOperation({ summary: 'Record manual payment (landlord)' })
-  @ApiResponse({ status: 200, description: 'Payment updated' })
-  @ApiResponse({ status: 403, description: 'Forbidden' })
-  @ApiResponse({ status: 422, description: 'Payment already PAID' })
-  async recordManual(
-    @Param('id') id: string,
-    @CurrentUser() user: JwtPayload,
-    @Body() dto: RecordManualPaymentDto,
+  @Get(':paymentId')
+  @OrgRoles('OWNER', 'ADMIN', 'STAFF')
+  @ApiOperation({ summary: 'Payment detail with allocations and gateway transactions' })
+  findOne(@Param('paymentId') paymentId: string) {
+    return this.payments.findOne(paymentId);
+  }
+
+  @Post()
+  @OrgRoles('OWNER', 'ADMIN', 'STAFF')
+  @ApiHeader({
+    name: 'Idempotency-Key',
+    required: false,
+    description:
+      'A UUID. Retrying with the same key returns the original receipt instead ' +
+      'of recording the money twice.',
+  })
+  @ApiOperation({
+    summary: 'Record a received payment',
+    description:
+      'Cash or transfer. Auto-allocates oldest-issued-invoice-first unless ' +
+      'explicit allocations are supplied. Overpayment stays unallocated on the ' +
+      'payment as a credit rather than being forced onto an invoice.',
+  })
+  record(
+    @Param('pgId') pgId: string,
+    @GetUser('id') userId: string,
+    @Body() dto: RecordPaymentDto,
+    @Headers('idempotency-key') idempotencyKey?: string,
   ) {
-    return this.paymentsService.recordManualPayment(id, user.sub, dto);
+    return this.payments.record(pgId, userId, dto, idempotencyKey);
+  }
+
+  @Post(':paymentId/confirm')
+  @OrgRoles('OWNER', 'ADMIN', 'STAFF')
+  @ApiOperation({
+    summary: 'Approve a tenant-submitted payment proof',
+    description: 'PENDING_REVIEW → CONFIRMED, then allocates and issues a receipt.',
+  })
+  confirm(
+    @Param('pgId') pgId: string,
+    @Param('paymentId') paymentId: string,
+    @GetUser('id') userId: string,
+  ) {
+    return this.payments.confirm(pgId, paymentId, userId);
+  }
+
+  @Post(':paymentId/reject')
+  @OrgRoles('OWNER', 'ADMIN', 'STAFF')
+  @ApiOperation({ summary: 'Reject a payment proof, with a reason the tenant is told' })
+  reject(
+    @Param('paymentId') paymentId: string,
+    @GetUser('id') userId: string,
+    @Body() dto: RejectPaymentDto,
+  ) {
+    return this.payments.reject(paymentId, userId, dto);
+  }
+
+  @Post(':paymentId/allocations')
+  @OrgRoles('OWNER', 'ADMIN')
+  @ApiOperation({
+    summary: 'Re-allocate a payment across invoices explicitly',
+    description:
+      'Replaces the allocations entirely and recomputes every affected ' +
+      'invoice, including any that lose their allocation.',
+  })
+  reallocate(
+    @Param('pgId') pgId: string,
+    @Param('paymentId') paymentId: string,
+    @GetUser('id') userId: string,
+    @Body() dto: ReallocatePaymentDto,
+  ) {
+    return this.payments.reallocate(pgId, paymentId, userId, dto);
+  }
+
+  @Post(':paymentId/refund')
+  @OrgRoles('OWNER')
+  @ApiOperation({
+    summary: 'Refund a payment',
+    description:
+      'Reverses the allocations, so the invoices it settled are owed again. ' +
+      'This is the outbound money path v2.1 had no way to express.',
+  })
+  refund(
+    @Param('paymentId') paymentId: string,
+    @GetUser('id') userId: string,
+    @Body() dto: RefundPaymentDto,
+  ) {
+    return this.payments.refund(paymentId, userId, dto);
   }
 }

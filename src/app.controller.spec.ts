@@ -14,9 +14,23 @@ describe('AppController', () => {
     appController = app.get<AppController>(AppController);
   });
 
+  // The Nest scaffold left this asserting "Hello World!", which this service
+  // has never returned — so the only test in the repo was red.
   describe('root', () => {
-    it('should return "Hello World!"', () => {
-      expect(appController.getHello()).toBe('Hello World!');
+    it('reports the service identity', () => {
+      expect(appController.getHello()).toMatchObject({
+        message: expect.any(String),
+        version: expect.any(String),
+        timestamp: expect.any(String),
+      });
+    });
+  });
+
+  describe('health', () => {
+    it('reports ok with an uptime, which is what a load balancer probes', () => {
+      const health = appController.getHealth();
+      expect(health.status).toBe('ok');
+      expect(typeof health.uptime).toBe('number');
     });
   });
 });

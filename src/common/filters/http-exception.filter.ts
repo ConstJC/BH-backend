@@ -4,6 +4,7 @@ import {
   ArgumentsHost,
   HttpException,
   HttpStatus,
+  Logger,
 } from '@nestjs/common';
 import { Request, Response } from 'express';
 
@@ -89,11 +90,22 @@ export class HttpExceptionFilter implements ExceptionFilter {
   }
 }
 
+/**
+ * Last-resort handler for anything that is not an HttpException.
+ *
+ * It logs before responding. Without that an unexpected error becomes an
+ * opaque `{"code":"ERROR","message":"Internal server error"}` with no stack
+ * anywhere: the vague response is right for the caller, but throwing the cause
+ * away makes the failure unfindable.
+ */
 @Catch()
 export class AllExceptionsFilter implements ExceptionFilter {
+  private readonly logger = new Logger(AllExceptionsFilter.name);
+
   catch(exception: unknown, host: ArgumentsHost) {
     const ctx = host.switchToHttp();
     const response = ctx.getResponse<Response>();
+    const request = ctx.getRequest<Request>();
 
     const status =
       exception instanceof HttpException
@@ -104,6 +116,15 @@ export class AllExceptionsFilter implements ExceptionFilter {
       exception instanceof HttpException
         ? exception.message
         : 'Internal server error';
+
+    if (status >= HttpStatus.INTERNAL_SERVER_ERROR) {
+      this.logger.error(
+        `Unhandled ${exception instanceof Error ? exception.name : typeof exception}` +
+          ` on ${request.method} ${request.originalUrl}: ` +
+          (exception instanceof Error ? exception.message : String(exception)),
+        exception instanceof Error ? exception.stack : undefined,
+      );
+    }
 
     const errorResponse: StandardErrorResponse = {
       error: {

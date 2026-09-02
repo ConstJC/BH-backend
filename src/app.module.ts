@@ -1,17 +1,22 @@
-import { Module } from '@nestjs/common';
+import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { ScheduleModule } from '@nestjs/schedule';
 import { ThrottlerModule } from '@nestjs/throttler';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
 import { PrismaService } from './prisma/prisma.service';
+import { OrgScopeMiddleware } from './common/scope/org-scope.middleware';
 import { AuthModule } from './auth/auth.module';
 import { UsersModule } from './users/users.module';
 import { MailModule } from './mail/mail.module';
+import { AccessControlModule } from './access-control/access-control.module';
+import { AdminSettingsModule } from './admin-settings/admin-settings.module';
 import { PropertyGroupsModule } from './property-groups/property-groups.module';
 import { PropertiesModule } from './properties/properties.module';
 import { TenantsModule } from './tenants/tenants.module';
 import { LeasesModule } from './leases/leases.module';
+import { BillingModule } from './billing/billing.module';
+import { DepositsModule } from './deposits/deposits.module';
 import { PaymentsModule } from './payments/payments.module';
 import { AdminModule } from './admin/admin.module';
 import configuration from './config/configuration';
@@ -33,14 +38,36 @@ import configuration from './config/configuration';
     AuthModule,
     UsersModule,
     MailModule,
+    // AccessControlModule and AdminSettingsModule existed but were never
+    // imported, so every route they declare was unregistered — the admin
+    // settings API returned 404 while a UI was shipped against it.
+    AccessControlModule,
+    AdminSettingsModule,
     PropertyGroupsModule,
     PropertiesModule,
     TenantsModule,
     LeasesModule,
+    BillingModule,
+    DepositsModule,
     PaymentsModule,
     AdminModule,
   ],
   controllers: [AppController],
   providers: [AppService, PrismaService],
 })
-export class AppModule {}
+export class AppModule implements NestModule {
+  /**
+   * Opens the per-request organization scope holder for every route.
+   *
+   * It must wrap the whole request, not just the guarded part: OrgScopeGuard
+   * fills the scope in, and every query after that — in the handler and in
+   * anything it awaits — reads it back through AsyncLocalStorage. Without the
+   * middleware the guard has nowhere to record the scope and scoped queries
+   * throw.
+   */
+  configure(consumer: MiddlewareConsumer) {
+    // '*splat' rather than '*': Express 5 dropped the bare wildcard, so
+    // forRoutes('*') silently matches nothing and the middleware never runs.
+    consumer.apply(OrgScopeMiddleware).forRoutes('*splat');
+  }
+}

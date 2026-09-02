@@ -18,7 +18,7 @@ export class UpdateSubscriptionPlanDto {
   @IsOptional()
   @IsNumber()
   @Min(0)
-  priceMonthly?: number;
+  priceAmount?: number;
 
   @IsOptional()
   @IsInt()

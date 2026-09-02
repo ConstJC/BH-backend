@@ -19,6 +19,18 @@ function formatPgCode(pgNumber: number) {
   return `PG-${String(pgNumber).padStart(3, '0')}`;
 }
 
+/**
+ * Turns a plan name into the stable public slug the pricing page uses.
+ * "Business Annual" becomes "business-annual".
+ */
+function slugify(name: string) {
+  return name
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
 function normalizeEmail(email: string) {
   return email.trim().toLowerCase();
 }
@@ -100,12 +112,19 @@ export class AdminService {
       },
     });
 
+    // Admin-provisioned, so no gateway is involved and the period is set here.
+    const now = new Date();
+    const periodEnd = new Date(now);
+    periodEnd.setMonth(periodEnd.getMonth() + 1);
+
     await tx.subscription.create({
       data: {
         propertyGroupId: group.id,
         subscriptionPlanId: freePlan.id,
-        startedAt: new Date(),
         status: 'ACTIVE',
+        provisioningMode: 'ADMIN_ASSIGNED',
+        currentPeriodStart: now,
+        currentPeriodEnd: periodEnd,
       },
     });
 
@@ -148,7 +167,7 @@ export class AdminService {
     }>;
     subscriptions: Array<{
       status: SubscriptionStatus;
-      endsAt: Date | null;
+      currentPeriodEnd: Date | null;
       subscriptionPlan: {
         planName: string;
         unitLimit: number;
@@ -178,8 +197,8 @@ export class AdminService {
         ? {
             planName: subscription.subscriptionPlan.planName,
             status: subscription.status as unknown as string,
-            expiresAt: subscription.endsAt
-              ? subscription.endsAt.toISOString()
+            expiresAt: subscription.currentPeriodEnd
+              ? subscription.currentPeriodEnd.toISOString()
               : null,
             maxUnits: subscription.subscriptionPlan.unitLimit,
             maxUnitsPerProperty:
@@ -286,7 +305,7 @@ export class AdminService {
     plan: {
       id: string;
       planName: string;
-      priceMonthly: number | { toString: () => string };
+      priceAmount: number | { toString: () => string };
       propertyLimit: number;
       unitLimit: number;
       unitLimitPerProperty: number;
@@ -300,7 +319,7 @@ export class AdminService {
     return {
       id: plan.id,
       name: plan.planName,
-      priceMonthly: Number(plan.priceMonthly),
+      priceAmount: Number(plan.priceAmount),
       maxUnits: plan.unitLimit,
       maxUnitsPerProperty: plan.unitLimitPerProperty,
       maxProperties: plan.propertyLimit,
@@ -636,7 +655,7 @@ export class AdminService {
           take: 1,
           select: {
             status: true,
-            endsAt: true,
+            currentPeriodEnd: true,
             subscriptionPlan: {
               select: {
                 planName: true,
@@ -721,8 +740,8 @@ export class AdminService {
             take: 1,
             select: {
               status: true,
-              startedAt: true,
-              endsAt: true,
+              currentPeriodStart: true,
+              currentPeriodEnd: true,
               subscriptionPlan: {
                 select: {
                   planName: true,
@@ -796,7 +815,7 @@ export class AdminService {
           take: 1,
           select: {
             status: true,
-            endsAt: true,
+            currentPeriodEnd: true,
             subscriptionPlan: {
               select: {
                 planName: true,
@@ -924,8 +943,8 @@ export class AdminService {
     }
 
     const orderBy =
-      sort === 'startedAt'
-        ? { startedAt: order ?? 'desc' }
+      sort === 'startedAt' || sort === 'currentPeriodStart'
+        ? { currentPeriodStart: order ?? 'desc' }
         : { createdAt: 'desc' as const };
 
     const [subs, total] = await this.prisma.$transaction([
@@ -937,9 +956,12 @@ export class AdminService {
         select: {
           id: true,
           status: true,
-          startedAt: true,
-          endsAt: true,
-          cancelledAt: true,
+          currentPeriodStart: true,
+          currentPeriodEnd: true,
+          canceledAt: true,
+          cancelAtPeriodEnd: true,
+          provisioningMode: true,
+          isOverLimit: true,
           propertyGroup: {
             select: {
               id: true,
@@ -954,7 +976,7 @@ export class AdminService {
             select: {
               id: true,
               planName: true,
-              priceMonthly: true,
+              priceAmount: true,
               unitLimit: true,
               unitLimitPerProperty: true,
               propertyLimit: true,
@@ -970,9 +992,13 @@ export class AdminService {
       data: subs.map((s) => ({
         id: s.id,
         status: s.status as unknown as string,
-        startDate: s.startedAt.toISOString(),
-        expiresAt: s.endsAt ? s.endsAt.toISOString() : null,
-        autoRenew: s.cancelledAt == null,
+        startDate: s.currentPeriodStart.toISOString(),
+        expiresAt: s.currentPeriodEnd ? s.currentPeriodEnd.toISOString() : null,
+        // Soft cancel: access continues to period end, so a subscription with
+        // cancelAtPeriodEnd set is still ACTIVE but will not renew.
+        autoRenew: s.canceledAt == null && !s.cancelAtPeriodEnd,
+        provisioningMode: s.provisioningMode,
+        isOverLimit: s.isOverLimit,
         propertyGroup: {
           id: s.propertyGroup.id,
           pgNumber: s.propertyGroup.pgNumber,
@@ -983,7 +1009,7 @@ export class AdminService {
         plan: {
           id: s.subscriptionPlan.id,
           name: s.subscriptionPlan.planName,
-          priceMonthly: Number(s.subscriptionPlan.priceMonthly),
+          priceAmount: Number(s.subscriptionPlan.priceAmount),
           maxUnits: s.subscriptionPlan.unitLimit,
           maxUnitsPerProperty: s.subscriptionPlan.unitLimitPerProperty,
           maxProperties: s.subscriptionPlan.propertyLimit,
@@ -998,7 +1024,7 @@ export class AdminService {
     userId: string | null,
     data: {
       name: string;
-      priceMonthly: number;
+      priceAmount: number;
       maxUnits: number;
       maxUnitsPerProperty: number;
       maxProperties: number;
@@ -1021,7 +1047,10 @@ export class AdminService {
       const plan = await tx.subscriptionPlan.create({
         data: {
           planName: data.name.trim(),
-          priceMonthly: data.priceMonthly,
+          // Stable public identifier the pricing page reads. Derived once at
+          // creation, so renaming a plan later does not break its public URL.
+          slug: slugify(data.name),
+          priceAmount: data.priceAmount,
           unitLimit: data.maxUnits,
           unitLimitPerProperty: data.maxUnitsPerProperty,
           propertyLimit: data.maxProperties,
@@ -1031,7 +1060,7 @@ export class AdminService {
         select: {
           id: true,
           planName: true,
-          priceMonthly: true,
+          priceAmount: true,
           propertyLimit: true,
           unitLimit: true,
           unitLimitPerProperty: true,
@@ -1068,7 +1097,7 @@ export class AdminService {
         recordId: plan.id,
         newValues: {
           name: data.name.trim(),
-          priceMonthly: data.priceMonthly,
+          priceAmount: data.priceAmount,
           maxUnits: data.maxUnits,
           maxUnitsPerProperty: data.maxUnitsPerProperty,
           maxProperties: data.maxProperties,
@@ -1104,8 +1133,8 @@ export class AdminService {
     }
 
     const orderBy =
-      sort === 'priceMonthly'
-        ? { priceMonthly: order ?? 'asc' }
+      sort === 'priceAmount'
+        ? { priceAmount: order ?? 'asc' }
         : sort === 'planName'
           ? { planName: order ?? 'asc' }
           : { createdAt: 'desc' as const };
@@ -1119,7 +1148,7 @@ export class AdminService {
         select: {
           id: true,
           planName: true,
-          priceMonthly: true,
+          priceAmount: true,
           propertyLimit: true,
           unitLimit: true,
           unitLimitPerProperty: true,
@@ -1157,7 +1186,7 @@ export class AdminService {
       data: plans.map((plan) => ({
         id: plan.id,
         name: plan.planName,
-        priceMonthly: Number(plan.priceMonthly),
+        priceAmount: Number(plan.priceAmount),
         maxUnits: plan.unitLimit,
         maxUnitsPerProperty: plan.unitLimitPerProperty,
         maxProperties: plan.propertyLimit,
@@ -1177,7 +1206,7 @@ export class AdminService {
     id: string,
     data: {
       name?: string;
-      priceMonthly?: number;
+      priceAmount?: number;
       maxUnits?: number;
       maxUnitsPerProperty?: number;
       maxProperties?: number;
@@ -1191,7 +1220,7 @@ export class AdminService {
       select: {
         id: true,
         planName: true,
-        priceMonthly: true,
+        priceAmount: true,
         propertyLimit: true,
         unitLimit: true,
         unitLimitPerProperty: true,
@@ -1257,8 +1286,8 @@ export class AdminService {
         where: { id },
         data: {
           ...(data.name ? { planName: data.name.trim() } : {}),
-          ...(typeof data.priceMonthly === 'number'
-            ? { priceMonthly: data.priceMonthly }
+          ...(typeof data.priceAmount === 'number'
+            ? { priceAmount: data.priceAmount }
             : {}),
           ...(typeof data.maxUnits === 'number'
             ? { unitLimit: data.maxUnits }
@@ -1279,7 +1308,7 @@ export class AdminService {
         select: {
           id: true,
           planName: true,
-          priceMonthly: true,
+          priceAmount: true,
           propertyLimit: true,
           unitLimit: true,
           unitLimitPerProperty: true,
@@ -1304,7 +1333,7 @@ export class AdminService {
         recordId: id,
         oldValues: {
           name: existing.planName,
-          priceMonthly: Number(existing.priceMonthly),
+          priceAmount: Number(existing.priceAmount),
           maxUnits: existing.unitLimit,
           maxUnitsPerProperty: existing.unitLimitPerProperty,
           maxProperties: existing.propertyLimit,
@@ -1315,7 +1344,7 @@ export class AdminService {
         } as any,
         newValues: {
           name: plan.planName,
-          priceMonthly: Number(plan.priceMonthly),
+          priceAmount: Number(plan.priceAmount),
           maxUnits: plan.unitLimit,
           maxUnitsPerProperty: plan.unitLimitPerProperty,
           maxProperties: plan.propertyLimit,

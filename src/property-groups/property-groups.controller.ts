@@ -22,7 +22,8 @@ import { UserTypes } from '../auth/decorators/user-type.decorator';
 import { UserType } from '../generated/prisma/client';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { JwtPayload } from '../auth/types';
-import { OrgMemberGuard } from './guards/org-member.guard';
+import { OrgScopeGuard } from '../common/guards/org-scope.guard';
+import { SystemScope } from '../common/scope/system-scope.decorator';
 import { OrgRoleGuard } from './guards/org-role.guard';
 import { OrgRoles } from './decorators/org-roles.decorator';
 import { PropertyGroupsService } from './property-groups.service';
@@ -33,13 +34,14 @@ import { UpdateMemberRoleDto } from './dto/update-member-role.dto';
 
 @ApiTags('Property Groups')
 @Controller('property-groups')
-@UseGuards(JwtAuthGuard, UserTypeGuard)
+@UseGuards(JwtAuthGuard, UserTypeGuard, OrgScopeGuard)
 @UserTypes(UserType.LANDLORD, UserType.SYSTEM_ADMIN)
 @ApiBearerAuth('JWT-auth')
 export class PropertyGroupsController {
   constructor(private readonly propertyGroupsService: PropertyGroupsService) {}
 
   @Post()
+  @SystemScope('creating an organization, before any scope exists')
   @ApiOperation({ summary: 'Create a property group (org)' })
   @ApiResponse({ status: 201, description: 'Property group created' })
   @ApiResponse({ status: 400, description: 'Validation error' })
@@ -51,6 +53,7 @@ export class PropertyGroupsController {
   }
 
   @Get()
+  @SystemScope('lists only the organizations the caller is a member of')
   @ApiOperation({ summary: 'List property groups for current user' })
   @ApiResponse({
     status: 200,
@@ -60,63 +63,62 @@ export class PropertyGroupsController {
     return this.propertyGroupsService.findAll(user.sub);
   }
 
-  @Patch(':id')
-  @UseGuards(OrgMemberGuard, OrgRoleGuard)
+  @Patch(':pgId')
+  @UseGuards(OrgRoleGuard)
   @OrgRoles('OWNER')
   @ApiOperation({ summary: 'Update property group (OWNER only)' })
   @ApiResponse({ status: 200, description: 'Updated' })
   @ApiResponse({ status: 403, description: 'Forbidden' })
   @ApiResponse({ status: 404, description: 'Not found' })
   async update(
-    @Param('id') id: string,
+    @Param('pgId') pgId: string,
     @CurrentUser() user: JwtPayload,
     @Body() dto: UpdatePropertyGroupDto,
   ) {
-    return this.propertyGroupsService.update(id, user.sub, dto);
+    return this.propertyGroupsService.update(pgId, user.sub, dto);
   }
 
-  @Get(':id/members')
-  @UseGuards(OrgMemberGuard)
+  @Get(':pgId/members')
   @ApiOperation({ summary: 'List members of property group' })
   @ApiResponse({ status: 200, description: 'List of members' })
   @ApiResponse({ status: 403, description: 'Forbidden' })
-  async findMembers(@Param('id') id: string) {
-    return this.propertyGroupsService.findMembers(id);
+  async findMembers(@Param('pgId') pgId: string) {
+    return this.propertyGroupsService.findMembers(pgId);
   }
 
-  @Post(':id/members')
-  @UseGuards(OrgMemberGuard, OrgRoleGuard)
+  @Post(':pgId/members')
+  @UseGuards(OrgRoleGuard)
   @OrgRoles('OWNER')
   @ApiOperation({ summary: 'Invite/add member (OWNER only)' })
   @ApiResponse({ status: 201, description: 'Member added' })
   @ApiResponse({ status: 403, description: 'Forbidden' })
   @ApiResponse({ status: 409, description: 'Already a member' })
   async addMember(
-    @Param('id') id: string,
+    @Param('pgId') pgId: string,
     @CurrentUser() user: JwtPayload,
     @Body() dto: InviteMemberDto,
   ) {
-    return this.propertyGroupsService.addMember(id, user.sub, dto);
+    return this.propertyGroupsService.addMember(pgId, user.sub, dto);
   }
 
-  @Patch(':id/members/:mId')
-  @UseGuards(OrgMemberGuard, OrgRoleGuard)
+  @Patch(':pgId/members/:mId')
+  @UseGuards(OrgRoleGuard)
   @OrgRoles('OWNER')
   @ApiOperation({ summary: 'Update member role (OWNER only)' })
   @ApiResponse({ status: 200, description: 'Updated' })
   @ApiResponse({ status: 400, description: 'Cannot demote last OWNER' })
   @ApiResponse({ status: 403, description: 'Forbidden' })
   async updateMemberRole(
-    @Param('id') id: string,
+    @Param('pgId') pgId: string,
     @Param('mId') mId: string,
     @CurrentUser() user: JwtPayload,
     @Body() dto: UpdateMemberRoleDto,
   ) {
-    return this.propertyGroupsService.updateMemberRole(id, mId, user.sub, dto);
+    return this.propertyGroupsService.updateMemberRole(pgId, mId, user.sub, dto);
   }
 
-  @Delete(':id/members/:mId')
-  @UseGuards(OrgMemberGuard, OrgRoleGuard)
+  @Delete(':pgId/members/:mId')
+  @UseGuards(OrgRoleGuard)
   @OrgRoles('OWNER')
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({ summary: 'Remove member (OWNER only)' })
@@ -124,28 +126,26 @@ export class PropertyGroupsController {
   @ApiResponse({ status: 400, description: 'Cannot remove last OWNER' })
   @ApiResponse({ status: 403, description: 'Forbidden' })
   async removeMember(
-    @Param('id') id: string,
+    @Param('pgId') pgId: string,
     @Param('mId') mId: string,
     @CurrentUser() user: JwtPayload,
   ) {
-    await this.propertyGroupsService.removeMember(id, mId, user.sub);
+    await this.propertyGroupsService.removeMember(pgId, mId, user.sub);
   }
 
-  @Get(':id/subscription')
-  @UseGuards(OrgMemberGuard)
+  @Get(':pgId/subscription')
   @ApiOperation({ summary: 'Get subscription and usage for property group' })
   @ApiResponse({ status: 200, description: 'Subscription and usage' })
   @ApiResponse({ status: 403, description: 'Forbidden' })
-  async getSubscription(@Param('id') id: string) {
-    return this.propertyGroupsService.getSubscription(id);
+  async getSubscription(@Param('pgId') pgId: string) {
+    return this.propertyGroupsService.getSubscription(pgId);
   }
 
-  @Get(':id/stats/overview')
-  @UseGuards(OrgMemberGuard)
+  @Get(':pgId/stats/overview')
   @ApiOperation({ summary: 'Get overview statistics for landlord dashboard' })
   @ApiResponse({ status: 200, description: 'Overview statistics' })
   @ApiResponse({ status: 403, description: 'Forbidden' })
-  async getOverviewStats(@Param('id') id: string) {
-    return this.propertyGroupsService.getOverviewStats(id);
+  async getOverviewStats(@Param('pgId') pgId: string) {
+    return this.propertyGroupsService.getOverviewStats(pgId);
   }
 }

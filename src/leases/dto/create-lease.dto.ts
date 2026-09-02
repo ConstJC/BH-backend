@@ -1,64 +1,132 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
-  IsString,
-  IsEnum,
-  IsNumber,
   IsDateString,
+  IsEnum,
+  IsInt,
+  IsNumber,
   IsOptional,
-  Min,
+  IsString,
   Max,
+  Min,
 } from 'class-validator';
 import { Type } from 'class-transformer';
-import { LeaseType } from '../../generated/prisma/client';
+import {
+  LateFeeType,
+  LeaseType,
+  ProrationMethod,
+} from '../../generated/prisma/client';
 
 export class CreateLeaseDto {
-  @ApiProperty({ description: 'Tenant cuid' })
+  @ApiProperty()
   @IsString()
   tenantId: string;
 
-  @ApiProperty({ description: 'Unit cuid' })
+  @ApiProperty()
   @IsString()
   unitId: string;
 
-  @ApiProperty({ enum: LeaseType, example: 'MONTHLY' })
+  @ApiPropertyOptional({
+    description:
+      'Required when the unit is SLOTTED, forbidden when it is WHOLE. Enforced ' +
+      'by a database trigger as well as here.',
+  })
+  @IsOptional()
+  @IsString()
+  unitSlotId?: string;
+
+  @ApiProperty({ enum: LeaseType })
   @IsEnum(LeaseType)
   leaseType: LeaseType;
 
-  @ApiPropertyOptional({ example: 5, default: 1 })
+  @ApiProperty({ example: '2026-10-01' })
+  @IsDateString()
+  startDate: string;
+
+  @ApiPropertyOptional({
+    example: '2027-09-30',
+    description: 'Drives the EXPIRED transition. Without it a lease never ends.',
+  })
   @IsOptional()
-  @IsNumber()
+  @IsDateString()
+  endDate?: string;
+
+  @ApiPropertyOptional({ description: 'Defaults to startDate.' })
+  @IsOptional()
+  @IsDateString()
+  moveInDate?: string;
+
+  @ApiPropertyOptional({
+    minimum: 1,
+    maximum: 31,
+    description:
+      'If the month is shorter, billing falls on its last day. Defaults to the ' +
+      "organization's billing day.",
+  })
+  @IsOptional()
+  @IsInt()
   @Min(1)
+  @Max(31)
+  @Type(() => Number)
+  billingDay?: number;
+
+  @ApiPropertyOptional({
+    description: 'Days after the cycle opens before a DRAFT invoice auto-issues.',
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
   @Max(28)
   @Type(() => Number)
-  billingDay?: number = 1;
+  billingCutoffDays?: number;
 
-  @ApiPropertyOptional({ example: 2, default: 1 })
+  @ApiPropertyOptional()
   @IsOptional()
-  @IsNumber()
+  @IsInt()
   @Min(0)
+  @Max(90)
   @Type(() => Number)
-  advanceMonths?: number = 1;
+  gracePeriodDays?: number;
 
-  @ApiPropertyOptional({ example: 3, default: 3 })
+  @ApiPropertyOptional({ enum: ProrationMethod })
   @IsOptional()
-  @IsNumber()
+  @IsEnum(ProrationMethod)
+  prorationMethod?: ProrationMethod;
+
+  @ApiPropertyOptional({
+    description:
+      'Opening rent. Defaults to the slot rent, or the unit rent. Live rent is ' +
+      'always read from the rent schedule after activation.',
+  })
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
   @Type(() => Number)
-  gracePeriodDays?: number = 3;
+  rentAmount?: number;
 
-  @ApiProperty({ example: '2026-03-01' })
-  @IsDateString()
-  moveInDate: string;
-
-  @ApiProperty({ example: 5000 })
-  @IsNumber()
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
   @Type(() => Number)
-  rentAmount: number;
+  securityDeposit?: number;
 
-  @ApiProperty({ example: 5000 })
-  @IsNumber()
+  @ApiPropertyOptional({ default: 1 })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(12)
+  @Type(() => Number)
+  advanceMonths?: number;
+
+  @ApiPropertyOptional({ enum: LateFeeType })
+  @IsOptional()
+  @IsEnum(LateFeeType)
+  lateFeeType?: LateFeeType;
+
+  @ApiPropertyOptional({ description: 'A flat amount, or a percentage of the overdue balance.' })
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
   @Type(() => Number)
-  securityDeposit: number;
+  lateFeeValue?: number;
 }

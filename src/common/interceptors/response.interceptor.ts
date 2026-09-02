@@ -9,6 +9,7 @@ import { Observable } from 'rxjs';
 import { map } from 'rxjs/operators';
 import { Response, Request } from 'express';
 import { PaginationMeta } from '../dto/pagination.dto';
+import { serializeDecimals } from './decimal-serializer';
 
 export interface ApiResponse<T> {
   data: T;
@@ -35,20 +36,26 @@ export class ResponseInterceptor<T>
           `Endpoint accessed: ${request.method} ${request.originalUrl} - Status: ${response.statusCode} (${message})`,
         );
 
+        // Every money and rate column is a Prisma Decimal, which
+        // JSON.stringify renders as Decimal.js internals. Converting here
+        // covers every response rather than relying on each service to map
+        // its own amounts.
+        const payload = serializeDecimals(value);
+
         // If already wrapped (e.g. controller returned { data, meta }), pass through
         if (
-          value &&
-          typeof value === 'object' &&
-          'data' in value &&
-          Object.keys(value).length <= 2
+          payload &&
+          typeof payload === 'object' &&
+          'data' in payload &&
+          Object.keys(payload).length <= 2
         ) {
-          return value as ApiResponse<T>;
+          return payload as ApiResponse<T>;
         }
         // 204 No Content: some endpoints return nothing
         if (response.statusCode === 204) {
-          return value;
+          return payload;
         }
-        return { data: value };
+        return { data: payload };
       }),
     );
   }

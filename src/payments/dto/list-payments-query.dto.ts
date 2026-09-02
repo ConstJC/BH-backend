@@ -1,6 +1,6 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { IsOptional, IsEnum, IsString, IsDateString } from 'class-validator';
-import { PaymentStatus } from '../../generated/prisma/client';
+import { IsDateString, IsEnum, IsOptional, IsString } from 'class-validator';
+import { PaymentMethod, PaymentStatus } from '../../generated/prisma/client';
 import { PaginationDto } from '../../common/dto/pagination.dto';
 
 export class ListPaymentsQueryDto extends PaginationDto {
@@ -9,18 +9,23 @@ export class ListPaymentsQueryDto extends PaginationDto {
   @IsEnum(PaymentStatus)
   status?: PaymentStatus;
 
+  @ApiPropertyOptional({ enum: PaymentMethod })
+  @IsOptional()
+  @IsEnum(PaymentMethod)
+  method?: PaymentMethod;
+
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
   leaseId?: string;
 
-  @ApiPropertyOptional({ example: '2026-01-01' })
+  @ApiPropertyOptional({ example: '2026-09-01' })
   @IsOptional()
   @IsDateString()
-  dateFrom?: string;
+  receivedFrom?: string;
 
-  @ApiPropertyOptional({ example: '2026-03-31' })
+  @ApiPropertyOptional({ example: '2026-09-30' })
   @IsOptional()
   @IsDateString()
-  dateTo?: string;
+  receivedTo?: string;
 }

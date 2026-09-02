@@ -9,6 +9,7 @@ import {
   isOnOrBefore,
   isSameDay,
   nextPeriod,
+  overdueOnOrAfter,
   periodContaining,
   periodsThrough,
   resolveBillingDay,
@@ -150,11 +151,20 @@ describe('billing period arithmetic', () => {
     });
   });
 
-  describe('due and cutoff dates', () => {
-    it('sets the due date grace days after the period opens', () => {
+  describe('due, grace and cutoff dates', () => {
+    it('defaults the due date to the day the period opens', () => {
       const period = periodContaining(d('2026-09-10'), 1);
-      expect(iso(dueDateFor(period, 3))).toBe('2026-09-04');
-      expect(iso(dueDateFor(period, 0))).toBe('2026-09-01');
+      expect(iso(dueDateFor(period))).toBe('2026-09-01');
+      expect(iso(dueDateFor(period, 4))).toBe('2026-09-05');
+    });
+
+    it('keeps grace separate from the due date the tenant is shown', () => {
+      // Rent due on the 1st, late from the 5th with three grace days. Folding
+      // grace into dueDate would show a due date the lease does not state.
+      const period = periodContaining(d('2026-09-10'), 1);
+      const dueDate = dueDateFor(period);
+      expect(iso(overdueOnOrAfter(dueDate, 3))).toBe('2026-09-05');
+      expect(iso(overdueOnOrAfter(dueDate, 0))).toBe('2026-09-02');
     });
 
     it('sets the cutoff so metered readings have a window to land', () => {
