@@ -1,0 +1,2 @@
+-- RenameIndex
+ALTER INDEX "subscription_plan_permissions_subscriptionPlanId_permissionId_k" RENAME TO "subscription_plan_permissions_subscriptionPlanId_permission_key";
