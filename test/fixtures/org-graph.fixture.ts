@@ -1,0 +1,477 @@
+import { PrismaService } from '../../src/prisma/prisma.service';
+import { runAsSystem } from '../../src/common/scope/org-scope.context';
+
+/**
+ * Builds one organization's full domain graph — a row in every scoped table.
+ *
+ * The cross-org suite needs a row per scoped model in *two* organizations to
+ * probe them against each other, and later phases need a realistic lease to
+ * bill. Everything is created under `runAsSystem` because the fixture is
+ * deliberately setting up several organizations at once.
+ */
+export type OrgGraph = {
+  slug: string;
+  userId: string;
+  propertyGroupId: string;
+  planId: string;
+  subscriptionId: string;
+  subscriptionInvoiceId: string;
+  memberId: string;
+  propertyId: string;
+  wholeUnitId: string;
+  slottedUnitId: string;
+  slotAId: string;
+  slotBId: string;
+  tenantId: string;
+  leaseId: string;
+  slottedLeaseId: string;
+  rentScheduleId: string;
+  leaseDocumentId: string;
+  invoiceId: string;
+  invoiceLineId: string;
+  paymentId: string;
+  allocationId: string;
+  transactionId: string;
+  depositEntryId: string;
+  inspectionId: string;
+  orgAddonCatalogId: string;
+  unitAddonId: string;
+  readingId: string;
+  inquiryId: string;
+  notificationId: string;
+  auditId: bigint;
+};
+
+/**
+ * Model name → the ids this fixture created in that model, so a test can
+ * iterate "every scoped model" without restating the list.
+ */
+export function scopedRowsOf(graph: OrgGraph): Record<string, string[]> {
+  return {
+    propertyGroupMember: [graph.memberId],
+    subscription: [graph.subscriptionId],
+    subscriptionInvoice: [graph.subscriptionInvoiceId],
+    property: [graph.propertyId],
+    unit: [graph.wholeUnitId, graph.slottedUnitId],
+    unitSlot: [graph.slotAId, graph.slotBId],
+    tenant: [graph.tenantId],
+    lease: [graph.leaseId, graph.slottedLeaseId],
+    leaseRentSchedule: [graph.rentScheduleId],
+    leaseDocument: [graph.leaseDocumentId],
+    invoice: [graph.invoiceId],
+    invoiceLine: [graph.invoiceLineId],
+    payment: [graph.paymentId],
+    paymentAllocation: [graph.allocationId],
+    paymentTransaction: [graph.transactionId],
+    depositLedger: [graph.depositEntryId],
+    moveOutInspection: [graph.inspectionId],
+    unitAddon: [graph.unitAddonId],
+    utilityReading: [graph.readingId],
+    inquiry: [graph.inquiryId],
+  };
+}
+
+/** The two read-only views, checked separately: they have no create path. */
+export function viewRowsOf(graph: OrgGraph): Record<string, string[]> {
+  return {
+    invoiceBalanceView: [graph.invoiceId],
+    utilityReadingView: [graph.readingId],
+  };
+}
+
+const day = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
+
+/**
+ * Suffixes every globally unique value, so a run that dies before teardown
+ * does not poison the next one. Several columns here are unique across the
+ * whole platform by design — user email, transactionRef, subscription invoice
+ * number — and a fixed fixture would collide with its own leftovers.
+ */
+const runId = () => Math.random().toString(36).slice(2, 8);
+
+export async function createOrgGraph(
+  prisma: PrismaService,
+  name: string,
+): Promise<OrgGraph> {
+  const slug = `${name}-${runId()}`;
+  return runAsSystem(`test fixture: building org graph "${slug}"`, async () => {
+    const user = await prisma.user.create({
+      data: {
+        email: `owner-${slug}@example.test`,
+        password: 'not-a-real-hash',
+        firstName: 'Owner',
+        lastName: slug.toUpperCase(),
+      },
+    });
+
+    const ownerRole = await prisma.orgRole.upsert({
+      where: { code: 'OWNER' },
+      update: {},
+      create: { code: 'OWNER', name: 'Owner' },
+    });
+
+    const propertyGroup = await prisma.propertyGroup.create({
+      data: { groupName: `Org ${slug}`, createdBy: user.id },
+    });
+    const pgId = propertyGroup.id;
+
+    const member = await prisma.propertyGroupMember.create({
+      data: {
+        propertyGroupId: pgId,
+        userId: user.id,
+        roleId: ownerRole.id,
+        acceptedAt: new Date(),
+      },
+    });
+
+    const plan = await prisma.subscriptionPlan.create({
+      data: {
+        planName: `Plan ${slug}`,
+        slug: `plan-${slug}`,
+        priceAmount: 499,
+        propertyLimit: 10,
+        unitLimit: 100,
+        tenantLimit: 100,
+      },
+    });
+
+    const subscription = await prisma.subscription.create({
+      data: {
+        propertyGroupId: pgId,
+        subscriptionPlanId: plan.id,
+        status: 'ACTIVE',
+        currentPeriodStart: day('2026-09-01'),
+        currentPeriodEnd: day('2026-10-01'),
+      },
+    });
+
+    const subscriptionInvoice = await prisma.subscriptionInvoice.create({
+      data: {
+        subscriptionId: subscription.id,
+        propertyGroupId: pgId,
+        invoiceNumber: `SUB-${slug}-0001`,
+        periodStart: day('2026-09-01'),
+        periodEnd: day('2026-10-01'),
+        issuedAt: day('2026-09-01'),
+        dueAt: day('2026-09-08'),
+        subtotal: 499,
+        total: 499,
+      },
+    });
+
+    const property = await prisma.property.create({
+      data: {
+        propertyGroupId: pgId,
+        propertyType: 'BOARDING_HOUSE',
+        propertyName: `Casa ${slug}`,
+        addressLine: '1 Test Street',
+        city: 'Cebu City',
+      },
+    });
+
+    const wholeUnit = await prisma.unit.create({
+      data: {
+        propertyId: property.id,
+        propertyGroupId: pgId,
+        unitType: 'ENTIRE_UNIT',
+        unitName: '101',
+        monthlyRent: 12000,
+        occupancyMode: 'WHOLE',
+        capacity: 1,
+      },
+    });
+
+    const slottedUnit = await prisma.unit.create({
+      data: {
+        propertyId: property.id,
+        propertyGroupId: pgId,
+        unitType: 'DORM',
+        unitName: '201',
+        monthlyRent: 3500,
+        occupancyMode: 'SLOTTED',
+        capacity: 2,
+      },
+    });
+
+    const slotA = await prisma.unitSlot.create({
+      data: { unitId: slottedUnit.id, propertyGroupId: pgId, slotLabel: 'Bed 1' },
+    });
+    const slotB = await prisma.unitSlot.create({
+      data: { unitId: slottedUnit.id, propertyGroupId: pgId, slotLabel: 'Bed 2' },
+    });
+
+    const tenant = await prisma.tenant.create({
+      data: {
+        propertyGroupId: pgId,
+        firstName: 'Tina',
+        lastName: 'Tenant',
+        phone: `0917${slug.padEnd(7, '0').slice(0, 7)}`,
+        email: `tenant-${slug}@example.test`,
+        internalNotes: 'Never serialize this to a tenant-facing endpoint.',
+      },
+    });
+
+    const lease = await prisma.lease.create({
+      data: {
+        propertyGroupId: pgId,
+        propertyId: property.id,
+        tenantId: tenant.id,
+        unitId: wholeUnit.id,
+        leaseNumber: `LSE-${slug}-001`,
+        status: 'ACTIVE',
+        leaseType: 'MONTHLY',
+        startDate: day('2026-09-01'),
+        endDate: day('2027-08-31'),
+        moveInDate: day('2026-09-01'),
+        rentAmount: 12000,
+        securityDeposit: 12000,
+      },
+    });
+
+    const slottedLease = await prisma.lease.create({
+      data: {
+        propertyGroupId: pgId,
+        propertyId: property.id,
+        tenantId: tenant.id,
+        unitId: slottedUnit.id,
+        unitSlotId: slotA.id,
+        leaseNumber: `LSE-${slug}-002`,
+        status: 'ACTIVE',
+        leaseType: 'MONTHLY',
+        startDate: day('2026-09-01'),
+        endDate: day('2027-08-31'),
+        moveInDate: day('2026-09-01'),
+        rentAmount: 3500,
+        securityDeposit: 3500,
+      },
+    });
+
+    const rentSchedule = await prisma.leaseRentSchedule.create({
+      data: {
+        leaseId: lease.id,
+        propertyGroupId: pgId,
+        rentAmount: 12000,
+        effectiveFrom: day('2026-09-01'),
+        reason: 'Opening rent',
+        changedBy: user.id,
+      },
+    });
+
+    const leaseDocument = await prisma.leaseDocument.create({
+      data: {
+        leaseId: lease.id,
+        propertyGroupId: pgId,
+        documentType: 'LEASE_AGREEMENT',
+        fileUrl: `s3://renthub-test/${slug}/agreement.pdf`,
+        fileName: 'agreement.pdf',
+        mimeType: 'application/pdf',
+        sizeBytes: 2048,
+        isTenantVisible: true,
+        uploadedBy: user.id,
+      },
+    });
+
+    const invoice = await prisma.invoice.create({
+      data: {
+        leaseId: lease.id,
+        propertyGroupId: pgId,
+        invoiceNumber: `INV-${slug}-0001`,
+        periodStart: day('2026-09-01'),
+        periodEnd: day('2026-09-30'),
+        issuedAt: day('2026-09-01'),
+        dueDate: day('2026-09-05'),
+        status: 'PARTIAL',
+        subtotal: 12000,
+        total: 12000,
+        amountPaid: 5000,
+      },
+    });
+
+    const invoiceLine = await prisma.invoiceLine.create({
+      data: {
+        invoiceId: invoice.id,
+        propertyGroupId: pgId,
+        lineType: 'RENT',
+        description: 'Rent for September 2026',
+        quantity: 1,
+        unitRate: 12000,
+        amount: 12000,
+        sourceType: 'lease_rent_schedule',
+        sourceId: rentSchedule.id,
+      },
+    });
+
+    const payment = await prisma.payment.create({
+      data: {
+        propertyGroupId: pgId,
+        leaseId: lease.id,
+        amount: 5000,
+        method: 'CASH',
+        receivedAt: day('2026-09-03'),
+        status: 'CONFIRMED',
+        reference: `OR-${slug}-1`,
+        recordedBy: user.id,
+      },
+    });
+
+    const allocation = await prisma.paymentAllocation.create({
+      data: {
+        paymentId: payment.id,
+        invoiceId: invoice.id,
+        propertyGroupId: pgId,
+        amount: 5000,
+        allocatedBy: user.id,
+      },
+    });
+
+    const transaction = await prisma.paymentTransaction.create({
+      data: {
+        paymentId: payment.id,
+        propertyGroupId: pgId,
+        transactionRef: `txn-${slug}-0001`,
+        gatewayName: 'paymongo',
+        amount: 5000,
+        status: 'SUCCESS',
+      },
+    });
+
+    const depositEntry = await prisma.depositLedger.create({
+      data: {
+        leaseId: lease.id,
+        propertyGroupId: pgId,
+        entryType: 'COLLECTED',
+        amount: 12000,
+        reason: 'Security deposit collected at commit',
+        createdBy: user.id,
+      },
+    });
+
+    const inspection = await prisma.moveOutInspection.create({
+      data: {
+        leaseId: lease.id,
+        propertyGroupId: pgId,
+        inspectedAt: day('2027-08-31'),
+        inspectedBy: user.id,
+        items: [
+          { area: 'Kitchen', condition: 'GOOD', damageNote: null, proposedDeduction: 0 },
+        ],
+        photoUrls: [`s3://renthub-test/${slug}/kitchen.jpg`],
+      },
+    });
+
+    const orgAddonCatalog = await prisma.unitAddonCatalog.create({
+      data: {
+        propertyGroupId: pgId,
+        name: `Sub-meter ${slug}`,
+        category: 'utility',
+        billingType: 'METERED',
+        unitOfMeasure: 'kWh',
+        defaultRate: 11.5,
+      },
+    });
+
+    const unitAddon = await prisma.unitAddon.create({
+      data: {
+        unitId: wholeUnit.id,
+        addonCatalogId: orgAddonCatalog.id,
+        propertyGroupId: pgId,
+        rate: 11.5,
+        effectiveFrom: day('2026-09-01'),
+        meterNumber: `M-${slug}`,
+      },
+    });
+
+    const reading = await prisma.utilityReading.create({
+      data: {
+        unitAddonId: unitAddon.id,
+        propertyGroupId: pgId,
+        readingDate: day('2026-09-30'),
+        previousReading: 1000,
+        currentReading: 1142,
+        ratePerUnit: 11.5,
+        readBy: user.id,
+      },
+    });
+
+    const inquiry = await prisma.inquiry.create({
+      data: {
+        propertyGroupId: pgId,
+        unitId: slottedUnit.id,
+        name: 'Ivan Inquirer',
+        email: `inquiry-${slug}@example.test`,
+        message: 'Is the upper bunk still available?',
+        sourcePath: '/explore',
+      },
+    });
+
+    const notification = await prisma.notification.create({
+      data: {
+        userId: user.id,
+        propertyGroupId: pgId,
+        type: 'INVOICE_ISSUED',
+        channel: 'EMAIL',
+        title: 'Invoice issued',
+        body: 'September rent is due.',
+      },
+    });
+
+    const audit = await prisma.auditTrail.create({
+      data: {
+        userId: user.id,
+        propertyGroupId: pgId,
+        action: 'INSERT',
+        tableName: 'leases',
+        recordId: lease.id,
+        ipAddress: '203.0.113.7',
+        requestId: `req-${slug}-1`,
+        userAgent: 'jest',
+      },
+    });
+
+    return {
+      slug,
+      userId: user.id,
+      propertyGroupId: pgId,
+      planId: plan.id,
+      subscriptionId: subscription.id,
+      subscriptionInvoiceId: subscriptionInvoice.id,
+      memberId: member.id,
+      propertyId: property.id,
+      wholeUnitId: wholeUnit.id,
+      slottedUnitId: slottedUnit.id,
+      slotAId: slotA.id,
+      slotBId: slotB.id,
+      tenantId: tenant.id,
+      leaseId: lease.id,
+      slottedLeaseId: slottedLease.id,
+      rentScheduleId: rentSchedule.id,
+      leaseDocumentId: leaseDocument.id,
+      invoiceId: invoice.id,
+      invoiceLineId: invoiceLine.id,
+      paymentId: payment.id,
+      allocationId: allocation.id,
+      transactionId: transaction.id,
+      depositEntryId: depositEntry.id,
+      inspectionId: inspection.id,
+      orgAddonCatalogId: orgAddonCatalog.id,
+      unitAddonId: unitAddon.id,
+      readingId: reading.id,
+      inquiryId: inquiry.id,
+      notificationId: notification.id,
+      auditId: audit.id,
+    };
+  });
+}
+
+/** Removes an org graph and its user. Hard deletes, since this is test data. */
+export async function destroyOrgGraph(prisma: PrismaService, graph: OrgGraph) {
+  await runAsSystem(`test fixture: tearing down org graph "${graph.slug}"`, async () => {
+    // property_groups cascades to every scoped table; audit_trail and
+    // notifications null out their org instead, so they go first.
+    await prisma.$executeRaw`DELETE FROM audit_trail WHERE "propertyGroupId" = ${graph.propertyGroupId}`;
+    await prisma.$executeRaw`DELETE FROM notifications WHERE "propertyGroupId" = ${graph.propertyGroupId}`;
+    await prisma.$executeRaw`DELETE FROM property_groups WHERE id = ${graph.propertyGroupId}`;
+    await prisma.$executeRaw`DELETE FROM subscription_plans WHERE id = ${graph.planId}`;
+    await prisma.$executeRaw`DELETE FROM users WHERE id = ${graph.userId}`;
+  });
+}

@@ -10,6 +10,8 @@
  * Exits 1 and prints every missing object if anything is absent.
  */
 import "dotenv/config";
+import * as fs from "node:fs";
+import * as path from "node:path";
 import { Client } from "pg";
 
 type Check = {
@@ -64,6 +66,65 @@ const VIEWS: Check[] = [
   { name: "v_utility_readings", spec: "views · reading consumption without $queryRaw" },
 ];
 
+/**
+ * Prisma cannot express any of the objects above, so `migrate dev` and
+ * `migrate diff` read them as drift and propose dropping every one of them in
+ * the next migration they generate. Applying such a migration silently removes
+ * the constraint that stops two concurrent requests putting an active lease on
+ * the same unit — so the migration files are linted for those drops before
+ * anyone applies them. See prisma/migrations/README.md.
+ */
+function lintMigrationsForProtectedDrops(): string[] {
+  const migrationsDir = path.join(__dirname, "..", "prisma", "migrations");
+  if (!fs.existsSync(migrationsDir)) return [];
+
+  const protectedNames = [
+    ...INDEXES.map((c) => c.name),
+    ...FUNCTIONS.map((c) => c.name),
+    ...TRIGGERS.map((c) => c.name),
+    ...CHECK_CONSTRAINTS.map((c) => c.name),
+    ...VIEWS.map((c) => c.name),
+    ...GENERATED_COLUMNS.map((c) => c.column),
+  ];
+
+  const problems: string[] = [];
+
+  for (const entry of fs.readdirSync(migrationsDir)) {
+    const file = path.join(migrationsDir, entry, "migration.sql");
+    if (!fs.existsSync(file)) continue;
+
+    const sql = fs.readFileSync(file, "utf8");
+    // Strip comments: the README and the constraints migration name these
+    // objects in prose, and a comment cannot drop anything.
+    const statements = sql
+      .split("\n")
+      .filter((line) => !line.trimStart().startsWith("--"))
+      .join("\n");
+
+    for (const name of protectedNames) {
+      // Only flag a drop of this exact object, not a mention of it.
+      const dropPattern = new RegExp(
+        `DROP\\s+(INDEX|COLUMN|TRIGGER|FUNCTION|CONSTRAINT|VIEW)[^;]*?"?\\b${name}\\b"?`,
+        "i",
+      );
+      if (dropPattern.test(statements)) {
+        // Recreating it in the same migration is legitimate.
+        const recreated = new RegExp(
+          `(CREATE|ADD)\\s+[^;]*?"?\\b${name}\\b"?`,
+          "i",
+        ).test(statements);
+        if (!recreated) {
+          problems.push(
+            `${entry}/migration.sql drops protected object "${name}" without recreating it`,
+          );
+        }
+      }
+    }
+  }
+
+  return problems;
+}
+
 async function main() {
   const connectionString = process.env.DATABASE_URL;
   if (!connectionString) {
@@ -74,7 +135,7 @@ async function main() {
   const client = new Client({ connectionString });
   await client.connect();
 
-  const missing: string[] = [];
+  const missing: string[] = lintMigrationsForProtectedDrops();
 
   try {
     const version = await client.query<{ num: string }>(

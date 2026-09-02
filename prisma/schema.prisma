@@ -1183,7 +1183,7 @@ model Payment {
   updatedAt DateTime  @updatedAt
   deletedAt DateTime?
 
-  propertyGroup   PropertyGroup        @relation("PropertyGroupPayments", fields: [propertyGroupId], references: [id])
+  propertyGroup   PropertyGroup        @relation("PropertyGroupPayments", fields: [propertyGroupId], references: [id], onDelete: Cascade)
   lease           Lease                @relation(fields: [leaseId], references: [id])
   recordedByUser  User?                @relation("PaymentRecordedBy", fields: [recordedBy], references: [id], onDelete: SetNull)
   confirmedByUser User?                @relation("PaymentConfirmedBy", fields: [confirmedBy], references: [id], onDelete: SetNull)
@@ -1378,7 +1378,7 @@ model UnitAddon {
   unit            Unit             @relation(fields: [unitId], references: [id], onDelete: Cascade)
   unitSlot        UnitSlot?        @relation(fields: [unitSlotId], references: [id], onDelete: Cascade)
   addonCatalog    UnitAddonCatalog @relation(fields: [addonCatalogId], references: [id])
-  propertyGroup   PropertyGroup    @relation(fields: [propertyGroupId], references: [id])
+  propertyGroup   PropertyGroup    @relation(fields: [propertyGroupId], references: [id], onDelete: Cascade)
   utilityReadings UtilityReading[]
 
   @@index([unitId])
@@ -1411,7 +1411,7 @@ model UtilityReading {
   deletedAt DateTime?
 
   unitAddon     UnitAddon     @relation(fields: [unitAddonId], references: [id])
-  propertyGroup PropertyGroup @relation(fields: [propertyGroupId], references: [id])
+  propertyGroup PropertyGroup @relation(fields: [propertyGroupId], references: [id], onDelete: Cascade)
   invoiceLine   InvoiceLine?  @relation(fields: [invoiceLineId], references: [id], onDelete: SetNull)
   readByUser    User          @relation("UtilityReadingReadBy", fields: [readBy], references: [id])
 
