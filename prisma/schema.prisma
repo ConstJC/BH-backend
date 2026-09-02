@@ -1,22 +1,38 @@
-// This is your Prisma schema file,
-// learn more about it in the docs: https://pris.ly/d/prisma-schema
-
-// Looking for ways to speed up your queries, or scale easily with your serverless or edge functions?
-// Try Prisma Accelerate: https://pris.ly/cli/accelerate-init
+// RentHub — Prisma schema
+// Source of truth: docs/renthub-architecture-dashboard-v4.html §Database Design
+//
+// 34 tables · 31 enums · 2 read-only views.
+// Conventions assumed on every table (per spec §Column Conventions):
+//   id              cuid primary key
+//   propertyGroupId scope key on every scoped table
+//   version         optimistic lock — increment on write, reject stale with 409
+//   createdAt/updatedAt
+//   deletedAt       soft delete; every partial unique index filters on it
+//
+// Immutable log tables (audit_trail, subscription_events) intentionally omit
+// version and deletedAt — they are append-only and never soft-deleted.
+//
+// GENERATED columns (invoices.balance, utility_readings.unitsConsumed /
+// amountComputed) are NOT declared here: Prisma cannot write them. They are
+// created in the constraints migration and read through the two views below.
 
 datasource db {
   provider = "postgresql"
 }
 
 generator client {
-  provider = "prisma-client"
+  provider        = "prisma-client"
   output          = "../src/generated/prisma"
-  moduleFormat  = "cjs"
+  moduleFormat    = "cjs"
+  previewFeatures = ["views"]
 }
 
 // =============================================================================
-// ENUMS
+// ENUMS — 29 counted by the spec, plus LateFeeType and CostSplitMode which the
+// spec's table definitions require but its tally omits.
 // =============================================================================
+
+// --- Identity & Property ------------------------------------------------------
 
 enum UserRole {
   ADMIN
@@ -55,16 +71,60 @@ enum UnitType {
   @@map("unit_type_enum")
 }
 
+/// WHOLE = one lease for the unit, no slots permitted.
+/// SLOTTED = every lease must carry a slot.
+enum OccupancyMode {
+  WHOLE
+  SLOTTED
+
+  @@map("occupancy_mode_enum")
+}
+
+/// Derived from slots for SLOTTED units — never set by hand.
 enum UnitStatus {
   AVAILABLE
-  NOT_AVAILABLE
+  RESERVED
+  PARTIALLY_OCCUPIED
   OCCUPIED
   MAINTENANCE
+  NOT_AVAILABLE
 
   @@map("unit_status_enum")
 }
 
+enum SlotStatus {
+  AVAILABLE
+  RESERVED
+  OCCUPIED
+  MAINTENANCE
+
+  @@map("slot_status_enum")
+}
+
+enum DocumentType {
+  LEASE_AGREEMENT
+  ID_PROOF
+  INSPECTION_REPORT
+  RECEIPT
+  OTHER
+
+  @@map("document_type_enum")
+}
+
+enum InquiryStatus {
+  NEW
+  CONTACTED
+  VIEWING_SCHEDULED
+  CONVERTED
+  CLOSED
+
+  @@map("inquiry_status_enum")
+}
+
+// --- Lease & Tenancy ----------------------------------------------------------
+
 enum TenantStatus {
+  PROSPECT
   ACTIVE
   MOVED_OUT
   BLACKLISTED
@@ -80,58 +140,106 @@ enum LeaseType {
   @@map("lease_type_enum")
 }
 
+/// 7 states. Transitions only via the named endpoints — see LeaseStateMachine.
 enum LeaseStatus {
+  DRAFT
+  PENDING_MOVE_IN
   ACTIVE
-  CLOSED
   EXPIRED
+  TERMINATED
+  CLOSED
+  CANCELLED
 
   @@map("lease_status_enum")
 }
 
-enum PaymentStatus {
-  PAID
-  UNPAID
-  PARTIAL
-  OVERDUE
-  CANCELLED
+enum TerminationReason {
+  END_OF_TERM
+  TENANT_NOTICE
+  LANDLORD_NOTICE
+  BREACH
+  EVICTION
+  MUTUAL
+  ABANDONMENT
 
-  @@map("payment_status_enum")
+  @@map("termination_reason_enum")
+}
+
+enum ProrationMethod {
+  DAILY
+  NONE
+
+  @@map("proration_method_enum")
+}
+
+enum DepositEntryType {
+  COLLECTED
+  DEDUCTION
+  REFUND
+  FORFEITURE
+  APPLIED_TO_RENT
+  CARRIED_FORWARD
+
+  @@map("deposit_entry_type_enum")
+}
+
+/// Required by leases.lateFeeType. Not in the spec's enum tally.
+enum LateFeeType {
+  FLAT
+  PERCENT
+
+  @@map("late_fee_type_enum")
+}
+
+// --- Rent Billing -------------------------------------------------------------
+
+enum InvoiceStatus {
+  DRAFT
+  ISSUED
+  PARTIAL
+  PAID
+  OVERDUE
+  VOID
+
+  @@map("invoice_status_enum")
+}
+
+enum InvoiceLineType {
+  RENT
+  PRORATED_RENT
+  ADVANCE_RENT
+  SECURITY_DEPOSIT
+  ADDON_FLAT
+  ADDON_METERED
+  ADDON_AMENITY
+  LATE_FEE
+  TERMINATION_FEE
+  ADJUSTMENT
+  CREDIT
+
+  @@map("invoice_line_type_enum")
 }
 
 enum PaymentMethod {
   CASH
   GCASH
+  MAYA
   BANK_TRANSFER
+  INSTAPAY
   CARD
   OTHER
 
   @@map("payment_method_enum")
 }
 
-enum SubscriptionStatus {
-  ACTIVE
-  EXPIRED
-  CANCELLED
+/// A Payment is a receipt, not a bill. What is owed lives on the invoice.
+enum PaymentStatus {
+  PENDING_REVIEW
+  CONFIRMED
+  REJECTED
+  REFUNDED
 
-  @@map("subscription_status_enum")
-}
-
-enum NotificationType {
-  OVERDUE_ALERT
-  PAYMENT_RECEIVED
-  PAYMENT_REMINDER
-  LEASE_REMINDER
-  GENERAL
-
-  @@map("notification_type_enum")
-}
-
-enum AuditAction {
-  INSERT
-  UPDATE
-  DELETE
-
-  @@map("audit_action_enum")
+  @@map("payment_status_enum")
 }
 
 enum TransactionStatus {
@@ -139,6 +247,7 @@ enum TransactionStatus {
   SUCCESS
   FAILED
   CANCELLED
+  EXPIRED
 
   @@map("transaction_status_enum")
 }
@@ -160,39 +269,117 @@ enum AddonFrequency {
   @@map("addon_frequency")
 }
 
-enum AddonBillStatus {
-  UNPAID
-  PAID
-  PARTIAL
-  WAIVED
+/// How a shared meter divides across bed-slot tenants.
+/// Required by unit_addons.costSplitMode. Not in the spec's enum tally.
+enum CostSplitMode {
+  WHOLE_UNIT
+  PER_OCCUPIED_SLOT
+  PER_CAPACITY
 
-  @@map("addon_bill_status")
+  @@map("cost_split_mode_enum")
+}
+
+// --- Subscription & Platform --------------------------------------------------
+
+enum SubscriptionStatus {
+  TRIALING
+  ACTIVE
+  PAST_DUE
+  GRACE
+  SUSPENDED
+  CANCELED
+  EXPIRED
+
+  @@map("subscription_status_enum")
+}
+
+enum ProvisioningMode {
+  SELF_SERVE
+  ADMIN_ASSIGNED
+  COMPLIMENTARY
+
+  @@map("provisioning_mode_enum")
+}
+
+enum BillingInterval {
+  MONTHLY
+  ANNUAL
+
+  @@map("billing_interval_enum")
+}
+
+enum SubscriptionEventType {
+  CREATED
+  PLAN_CHANGED
+  RENEWED
+  PAYMENT_FAILED
+  SUSPENDED
+  RESUMED
+  CANCELED
+
+  @@map("subscription_event_type_enum")
+}
+
+enum NotificationType {
+  OVERDUE_ALERT
+  PAYMENT_RECEIVED
+  PAYMENT_REMINDER
+  INVOICE_ISSUED
+  LEASE_REMINDER
+  LEASE_EXPIRING
+  DEPOSIT_SETTLED
+  INQUIRY_RECEIVED
+  SUBSCRIPTION_PAST_DUE
+  GENERAL
+
+  @@map("notification_type_enum")
+}
+
+/// PUSH is reserved for the held mobile phase — present so email, SMS and
+/// in-app work now and push slots in later without a migration.
+enum NotificationChannel {
+  IN_APP
+  EMAIL
+  SMS
+  PUSH
+
+  @@map("notification_channel_enum")
+}
+
+enum AuditAction {
+  INSERT
+  UPDATE
+  DELETE
+
+  @@map("audit_action_enum")
 }
 
 // =============================================================================
-// MODELS
+// AUTH TABLES (3)
 // =============================================================================
 
 model User {
-  id                     String    @id @default(cuid())
-  email                  String    @unique
-  password               String
-  firstName              String
-  lastName               String
-  role                   UserRole  @default(USER)
-  userType               UserType  @default(LANDLORD)
-  phone                  String?
-  isEmailVerified        Boolean   @default(false)
-  emailVerificationToken String?   @unique
-  resetPasswordToken     String?   @unique
-  resetPasswordExpires   DateTime?
-  isActive               Boolean   @default(true)
-  failedLoginAttempts    Int       @default(0)
-  lockedUntil            DateTime?
+  id                       String    @id @default(cuid())
+  email                    String    @unique
+  password                 String
+  firstName                String
+  lastName                 String
+  role                     UserRole  @default(USER)
+  userType                 UserType  @default(LANDLORD)
+  phone                    String?
+  isEmailVerified          Boolean   @default(false)
+  emailVerificationToken   String?   @unique
   emailVerificationExpires DateTime?
-  deletedAt              DateTime?
-  createdAt              DateTime  @default(now())
-  updatedAt              DateTime  @updatedAt
+  resetPasswordToken       String?   @unique
+  resetPasswordExpires     DateTime?
+  isActive                 Boolean   @default(true)
+  failedLoginAttempts      Int       @default(0)
+  lockedUntil              DateTime?
+
+  version   Int       @default(1)
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
 
   refreshTokens          RefreshToken[]
   createdPropertyGroups  PropertyGroup[]       @relation("PropertyGroupCreatedBy")
@@ -203,6 +390,14 @@ model User {
   auditTrailEntries      AuditTrail[]
   utilityReadingsEntered UtilityReading[]      @relation("UtilityReadingReadBy")
   initiatedTransactions  PaymentTransaction[]  @relation("PaymentTransactionInitiatedBy")
+  rentScheduleChanges    LeaseRentSchedule[]   @relation("RentScheduleChangedBy")
+  uploadedLeaseDocuments LeaseDocument[]       @relation("LeaseDocumentUploadedBy")
+  recordedPayments       Payment[]             @relation("PaymentRecordedBy")
+  confirmedPayments      Payment[]             @relation("PaymentConfirmedBy")
+  paymentAllocations     PaymentAllocation[]   @relation("AllocationAllocatedBy")
+  depositEntries         DepositLedger[]       @relation("DepositEntryCreatedBy")
+  inspectionsPerformed   MoveOutInspection[]   @relation("InspectionInspectedBy")
+  subscriptionEvents     SubscriptionEvent[]   @relation("SubscriptionEventActor")
 
   @@index([email])
   @@index([emailVerificationToken])
@@ -254,32 +449,60 @@ model UserAddress {
   @@map("user_addresses")
 }
 
+// =============================================================================
+// ORG & ACCESS CONTROL TABLES (6)
+// =============================================================================
+
 model PropertyGroup {
   id           String @id @default(cuid())
   pgNumber     Int    @unique @default(autoincrement())
   groupName    String
-  currencyCode String @default("PHP")
+  currencyCode String @default("PHP") @db.Char(3)
+  /// IANA. All billing-day arithmetic runs in this timezone, not server time.
   timezone     String @default("Asia/Manila")
-  createdBy    String
+
+  /// Org-level defaults so every lease need not re-specify.
+  defaultBillingDay       Int             @default(1)
+  defaultGraceDays        Int             @default(3)
+  defaultBillingCutoffDays Int            @default(3)
+  defaultProrationMethod  ProrationMethod @default(DAILY)
+
+  /// Admin kill-switch, independent of subscription state.
+  isSuspended Boolean @default(false)
+  createdBy   String
 
   version   Int       @default(1)
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
   deletedAt DateTime?
 
-  creator          User                  @relation("PropertyGroupCreatedBy", fields: [createdBy], references: [id])
-  members          PropertyGroupMember[]
-  subscriptions    Subscription[]
-  properties       Property[]
-  leases           Lease[]
-  payments         Payment[]             @relation("PropertyGroupPayments")
-  notifications    Notification[]
-  unitAddonCatalog UnitAddonCatalog[]
-  unitAddons       UnitAddon[]
-  leaseAddonBills  LeaseAddonBill[]
-  utilityReadings  UtilityReading[]
+  creator             User                  @relation("PropertyGroupCreatedBy", fields: [createdBy], references: [id])
+  members             PropertyGroupMember[]
+  subscriptions       Subscription[]
+  subscriptionInvoices SubscriptionInvoice[]
+  properties          Property[]
+  units               Unit[]
+  unitSlots           UnitSlot[]
+  tenants             Tenant[]
+  leases              Lease[]
+  leaseRentSchedules  LeaseRentSchedule[]
+  leaseDocuments      LeaseDocument[]
+  invoices            Invoice[]
+  invoiceLines        InvoiceLine[]
+  payments            Payment[]             @relation("PropertyGroupPayments")
+  paymentAllocations  PaymentAllocation[]
+  paymentTransactions PaymentTransaction[]
+  depositLedger       DepositLedger[]
+  moveOutInspections  MoveOutInspection[]
+  notifications       Notification[]
+  unitAddonCatalog    UnitAddonCatalog[]
+  unitAddons          UnitAddon[]
+  utilityReadings     UtilityReading[]
+  inquiries           Inquiry[]
+  auditTrailEntries   AuditTrail[]
 
   @@index([createdBy])
+  @@index([isSuspended])
   @@map("property_groups")
 }
 
@@ -304,6 +527,10 @@ model PropertyGroupMember {
   userId          String
   roleId          String
 
+  /// Pending invite while acceptedAt IS NULL.
+  invitedAt  DateTime  @default(now())
+  acceptedAt DateTime?
+
   version   Int       @default(1)
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
@@ -313,40 +540,18 @@ model PropertyGroupMember {
   user          User          @relation(fields: [userId], references: [id], onDelete: Cascade)
   role          OrgRole       @relation(fields: [roleId], references: [id])
 
-  @@unique([propertyGroupId, userId])
+  @@index([propertyGroupId])
   @@index([userId])
   @@map("property_group_members")
 }
 
-model SubscriptionPlan {
-  id                   String  @id @default(cuid())
-  planName             String  @unique
-  priceMonthly         Decimal @db.Decimal(12, 2)
-  propertyLimit        Int     @default(0)
-  unitLimit            Int     @default(0)
-  unitLimitPerProperty Int     @default(0)
-  tenantLimit          Int     @default(0)
-  accessPolicyVersion  Int     @default(1)
-
-  version   Int       @default(1)
-  createdAt DateTime  @default(now())
-  updatedAt DateTime  @updatedAt
-  deletedAt DateTime?
-
-  subscriptions       Subscription[]
-  planMenus           SubscriptionPlanMenu[]
-  planPermissions     SubscriptionPlanPermission[]
-
-  @@map("subscription_plans")
-}
-
 model FeatureMenu {
-  id           String   @id @default(cuid())
-  code         String   @unique
+  id           String  @id @default(cuid())
+  code         String  @unique
   label        String
   routePattern String
-  sortOrder    Int      @default(0)
-  isActive     Boolean  @default(true)
+  sortOrder    Int     @default(0)
+  isActive     Boolean @default(true)
 
   version   Int       @default(1)
   createdAt DateTime  @default(now())
@@ -379,7 +584,7 @@ model FeaturePermission {
 }
 
 model SubscriptionPlanMenu {
-  id                 String @id @default(cuid())
+  id                 String  @id @default(cuid())
   subscriptionPlanId String
   menuId             String
   isEnabled          Boolean @default(true)
@@ -390,7 +595,7 @@ model SubscriptionPlanMenu {
   deletedAt DateTime?
 
   subscriptionPlan SubscriptionPlan @relation(fields: [subscriptionPlanId], references: [id], onDelete: Cascade)
-  menu             FeatureMenu       @relation(fields: [menuId], references: [id], onDelete: Cascade)
+  menu             FeatureMenu      @relation(fields: [menuId], references: [id], onDelete: Cascade)
 
   @@unique([subscriptionPlanId, menuId])
   @@index([subscriptionPlanId])
@@ -399,7 +604,7 @@ model SubscriptionPlanMenu {
 }
 
 model SubscriptionPlanPermission {
-  id                 String @id @default(cuid())
+  id                 String  @id @default(cuid())
   subscriptionPlanId String
   permissionId       String
   isEnabled          Boolean @default(true)
@@ -418,27 +623,169 @@ model SubscriptionPlanPermission {
   @@map("subscription_plan_permissions")
 }
 
-model Subscription {
-  id                 String             @id @default(cuid())
-  propertyGroupId    String
-  subscriptionPlanId String
-  startedAt          DateTime
-  endsAt             DateTime?
-  status             SubscriptionStatus @default(ACTIVE)
-  cancelledAt        DateTime?
-  cancellationReason String?            @db.Text
+// =============================================================================
+// SUBSCRIPTION & PLATFORM BILLING TABLES (4)
+// =============================================================================
+
+model SubscriptionPlan {
+  id       String @id @default(cuid())
+  planName String @unique
+  /// Stable public identifier for the pricing page.
+  slug     String @unique
+
+  priceAmount     Decimal         @db.Decimal(12, 2)
+  currencyCode    String          @default("PHP") @db.Char(3)
+  billingInterval BillingInterval @default(MONTHLY)
+  /// Struck-through "was" price for promotional display.
+  compareAtAmount Decimal?        @db.Decimal(12, 2)
+  /// 0 = no trial. Drives TRIALING status.
+  trialDays       Int             @default(0)
+
+  /// 0 = unlimited.
+  propertyLimit        Int @default(0)
+  unitLimit            Int @default(0)
+  unitLimitPerProperty Int @default(0)
+  tenantLimit          Int @default(0)
+
+  /// Feeds the public pricing page directly.
+  isPublic       Boolean @default(false)
+  sortOrder      Int     @default(0)
+  tagline        String?
+  highlightLabel String?
+
+  /// Increment on entitlement change → invalidates the access cache.
+  accessPolicyVersion Int @default(1)
+  /// Retired plans keep serving existing subscribers but disappear from
+  /// pricing. Distinct from deletedAt.
+  isActive            Boolean @default(true)
 
   version   Int       @default(1)
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
   deletedAt DateTime?
 
-  propertyGroup    PropertyGroup    @relation(fields: [propertyGroupId], references: [id], onDelete: Cascade)
-  subscriptionPlan SubscriptionPlan @relation(fields: [subscriptionPlanId], references: [id])
+  subscriptions   Subscription[]
+  planMenus       SubscriptionPlanMenu[]
+  planPermissions SubscriptionPlanPermission[]
+  eventsFromPlan  SubscriptionEvent[]          @relation("SubscriptionEventFromPlan")
+  eventsToPlan    SubscriptionEvent[]          @relation("SubscriptionEventToPlan")
+
+  @@index([isPublic, isActive, sortOrder])
+  @@map("subscription_plans")
+}
+
+model Subscription {
+  id                 String             @id @default(cuid())
+  propertyGroupId    String
+  subscriptionPlanId String
+  status             SubscriptionStatus @default(TRIALING)
+  /// ADMIN_ASSIGNED subscriptions skip all gateway logic.
+  provisioningMode   ProvisioningMode   @default(SELF_SERVE)
+
+  /// The window the org has paid for. The renewal worker advances it.
+  currentPeriodStart DateTime
+  currentPeriodEnd   DateTime
+
+  trialEndsAt        DateTime?
+  gracePeriodEndsAt  DateTime?
+  /// Soft cancel — keeps access until period end.
+  cancelAtPeriodEnd  Boolean   @default(false)
+  /// Set when usage exceeds plan after a downgrade. Blocks new resources;
+  /// never deletes existing ones.
+  isOverLimit        Boolean   @default(false)
+  canceledAt         DateTime?
+  cancellationReason String?   @db.Text
+
+  /// Gateway handles. NULL for ADMIN_ASSIGNED.
+  externalCustomerId     String?
+  externalSubscriptionId String?
+
+  version   Int       @default(1)
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  propertyGroup    PropertyGroup         @relation(fields: [propertyGroupId], references: [id], onDelete: Cascade)
+  subscriptionPlan SubscriptionPlan      @relation(fields: [subscriptionPlanId], references: [id])
+  invoices         SubscriptionInvoice[]
+  events           SubscriptionEvent[]
 
   @@index([propertyGroupId, status])
+  @@index([status, currentPeriodEnd])
   @@map("subscriptions")
 }
+
+/// The platform bills the landlord. Kept separate from rent INVOICES —
+/// different payer, different direction, different dunning.
+model SubscriptionInvoice {
+  id              String @id @default(cuid())
+  subscriptionId  String
+  propertyGroupId String
+  invoiceNumber   String @unique
+
+  periodStart DateTime
+  periodEnd   DateTime
+  issuedAt    DateTime
+  dueAt       DateTime
+
+  subtotal        Decimal @db.Decimal(12, 2)
+  /// Explicit column on plan changes mid-period.
+  prorationAmount Decimal @default(0) @db.Decimal(12, 2)
+  total           Decimal @db.Decimal(12, 2)
+  amountPaid      Decimal @default(0) @db.Decimal(12, 2)
+  currencyCode    String  @default("PHP") @db.Char(3)
+
+  status InvoiceStatus @default(ISSUED)
+
+  /// Dunning schedule state — retry day 1, 3, 7.
+  attemptCount  Int       @default(0)
+  lastAttemptAt DateTime?
+  nextRetryAt   DateTime?
+
+  externalInvoiceId String?
+
+  version   Int       @default(1)
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  subscription  Subscription  @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  propertyGroup PropertyGroup @relation(fields: [propertyGroupId], references: [id], onDelete: Cascade)
+
+  @@index([propertyGroupId, status])
+  @@index([status, nextRetryAt])
+  @@map("subscription_invoices")
+}
+
+/// Immutable plan-change log. Gives real MRR movement (expansion vs
+/// contraction), which counting current rows cannot reconstruct.
+model SubscriptionEvent {
+  id             String                @id @default(cuid())
+  subscriptionId String
+  eventType      SubscriptionEventType
+  fromPlanId     String?
+  toPlanId       String?
+  effectiveAt    DateTime              @default(now())
+  prorationAmount Decimal?             @db.Decimal(12, 2)
+  /// NULL when driven by cron or webhook.
+  actorUserId    String?
+  metadata       Json?                 @db.JsonB
+
+  createdAt DateTime @default(now())
+
+  subscription Subscription      @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  fromPlan     SubscriptionPlan? @relation("SubscriptionEventFromPlan", fields: [fromPlanId], references: [id])
+  toPlan       SubscriptionPlan? @relation("SubscriptionEventToPlan", fields: [toPlanId], references: [id])
+  actor        User?             @relation("SubscriptionEventActor", fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([subscriptionId, effectiveAt])
+  @@index([eventType, effectiveAt])
+  @@map("subscription_events")
+}
+
+// =============================================================================
+// PROPERTY, UNIT & SLOT TABLES (3)
+// =============================================================================
 
 model Property {
   id              String       @id @default(cuid())
@@ -446,11 +793,16 @@ model Property {
   propertyType    PropertyType
   propertyName    String
   addressLine     String       @db.Text
-  city           String
-  province       String?
-  postalCode     String?
-  imageUrl       String?
-  metadata       Json?        @db.JsonB
+  city            String
+  province        String?
+  postalCode      String?
+  /// Optional — used by public listing search.
+  latitude        Decimal?     @db.Decimal(10, 8)
+  longitude       Decimal?     @db.Decimal(11, 8)
+  imageUrl        String?
+  metadata        Json?        @db.JsonB
+  /// Opt-in gate for the public site — never listed without choosing to be.
+  isListedPublicly Boolean     @default(false)
 
   version   Int       @default(1)
   createdAt DateTime  @default(now())
@@ -462,201 +814,524 @@ model Property {
   leases        Lease[]
 
   @@index([propertyGroupId])
+  @@index([isListedPublicly, city])
   @@map("properties")
 }
 
 model Unit {
-  id           String     @id @default(cuid())
-  propertyId   String
-  unitType     UnitType
-  unitName     String
-  monthlyRent  Decimal    @db.Decimal(12, 2)
-  floorNumber  Int?
+  id         String   @id @default(cuid())
+  propertyId String
+  /// Scope denormalized onto the row so the Prisma extension can filter
+  /// without a join.
+  propertyGroupId String
+  unitType   UnitType
+  unitName   String
+  monthlyRent Decimal @db.Decimal(12, 2)
+  floorNumber Int?
   maxOccupants Int?
-  status       UnitStatus @default(AVAILABLE)
-  isFeatured   Boolean    @default(false)
-  metadata     Json?      @db.JsonB
+
+  /// WHOLE = one lease for the unit, no slots permitted.
+  /// SLOTTED = every lease must carry a slot.
+  occupancyMode OccupancyMode @default(WHOLE)
+  /// Number of slots when SLOTTED. Must equal the count of live UNIT_SLOTS.
+  capacity      Int           @default(1)
+  /// Derived, never hand-set.
+  status        UnitStatus    @default(AVAILABLE)
+
+  isListedPublicly Boolean @default(false)
+  isFeatured       Boolean @default(false)
+  metadata         Json?   @db.JsonB
 
   version   Int       @default(1)
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
   deletedAt DateTime?
 
-  property   Property    @relation(fields: [propertyId], references: [id], onDelete: Cascade)
-  leases     Lease[]
-  unitAddons UnitAddon[]
+  property      Property      @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  propertyGroup PropertyGroup @relation(fields: [propertyGroupId], references: [id], onDelete: Cascade)
+  slots         UnitSlot[]
+  leases        Lease[]
+  unitAddons    UnitAddon[]
+  inquiries     Inquiry[]
 
   @@index([propertyId])
+  @@index([propertyGroupId])
   @@index([status])
+  @@index([isListedPublicly])
   @@map("units")
 }
 
-model Tenant {
-  id               String       @id @default(cuid())
-  userId           String?      @unique
-  firstName        String
-  lastName         String
-  phone            String
-  email            String?
-  internalNotes    String?      @db.Text
-  emergencyContact Json?        @db.JsonB
-  status           TenantStatus @default(ACTIVE)
+/// Bed-level inventory. Only for units with occupancyMode = SLOTTED.
+model UnitSlot {
+  id              String @id @default(cuid())
+  unitId          String
+  propertyGroupId String
+  /// "Bed 1", "Upper Bunk A"
+  slotLabel       String
+  /// NULL → inherit unit.monthlyRent.
+  monthlyRent     Decimal?   @db.Decimal(12, 2)
+  status          SlotStatus @default(AVAILABLE)
+  /// A single vacant bed can be listed publicly on its own.
+  isListedPublicly Boolean   @default(false)
 
   version   Int       @default(1)
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
   deletedAt DateTime?
 
-  user   User?   @relation("TenantUser", fields: [userId], references: [id], onDelete: SetNull)
-  leases Lease[]
+  unit          Unit          @relation(fields: [unitId], references: [id], onDelete: Cascade)
+  propertyGroup PropertyGroup @relation(fields: [propertyGroupId], references: [id], onDelete: Cascade)
+  leases        Lease[]
+  unitAddons    UnitAddon[]
+  inquiries     Inquiry[]
 
+  @@index([unitId])
+  @@index([propertyGroupId])
+  @@index([status])
+  @@map("unit_slots")
+}
+
+// =============================================================================
+// TENANT & LEASE TABLES (4)
+// =============================================================================
+
+model Tenant {
+  /// propertyGroupId is mandatory: a tenant created before their lease must
+  /// still be visible to their own organization, and email/phone uniqueness
+  /// must be scoped rather than global.
+  id              String @id @default(cuid())
+  propertyGroupId String
+  /// NULL until the portal invite is accepted, then userType = TENANT.
+  userId          String? @unique
+  firstName       String
+  lastName        String
+  phone           String
+  email           String?
+  internalNotes   String?      @db.Text
+  emergencyContact Json?       @db.JsonB
+  status          TenantStatus @default(ACTIVE)
+  /// Attribution from the public site.
+  sourceInquiryId String?      @unique
+
+  version   Int       @default(1)
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  propertyGroup PropertyGroup @relation(fields: [propertyGroupId], references: [id], onDelete: Cascade)
+  user          User?         @relation("TenantUser", fields: [userId], references: [id], onDelete: SetNull)
+  sourceInquiry Inquiry?      @relation("InquirySourcedTenant", fields: [sourceInquiryId], references: [id], onDelete: SetNull)
+  leases        Lease[]
+  convertedFrom Inquiry[]     @relation("InquiryConvertedTenant")
+
+  @@index([propertyGroupId, status])
   @@index([status])
   @@map("tenants")
 }
 
 model Lease {
-  id              String      @id @default(cuid())
+  id              String  @id @default(cuid())
   propertyGroupId String
   propertyId      String
   tenantId        String
   unitId          String
-  leaseType       LeaseType
-  billingDay      Int         @default(1)
-  advanceMonths   Int         @default(1)
-  gracePeriodDays Int         @default(3)
-  moveInDate      DateTime    @db.Date
-  moveOutDate     DateTime?   @db.Date
-  rentAmount      Decimal     @db.Decimal(12, 2)
-  securityDeposit Decimal     @db.Decimal(12, 2)
-  status          LeaseStatus @default(ACTIVE)
+  /// NULL for WHOLE units, required for SLOTTED units. Enforced by trigger.
+  unitSlotId      String?
+  /// Human reference on documents. Partial unique per org.
+  leaseNumber     String
+
+  status    LeaseStatus @default(DRAFT)
+  leaseType LeaseType
+
+  startDate DateTime  @db.Date
+  /// Drives the EXPIRED transition.
+  endDate   DateTime? @db.Date
+  /// moveInDate drives activation, moveOutDate frees the slot.
+  moveInDate  DateTime  @db.Date
+  moveOutDate DateTime? @db.Date
+
+  /// 1–31. If the month is shorter, bill on its last day.
+  billingDay        Int             @default(1)
+  /// Days after cycle open before a DRAFT invoice auto-issues. Gives metered
+  /// readings a window to land.
+  billingCutoffDays Int             @default(3)
+  gracePeriodDays   Int             @default(3)
+  prorationMethod   ProrationMethod @default(DAILY)
+
+  /// Opening rent only. Live rent always reads from LEASE_RENT_SCHEDULE —
+  /// this column is never the billing source after activation.
+  rentAmount      Decimal @db.Decimal(12, 2)
+  /// Amounts to collect at commit. The deposit is tracked in DEPOSIT_LEDGER
+  /// thereafter, not here.
+  securityDeposit Decimal @default(0) @db.Decimal(12, 2)
+  advanceMonths   Int     @default(1)
+
+  lateFeeType  LateFeeType?
+  lateFeeValue Decimal?     @db.Decimal(12, 2)
+
+  /// Set only on the TERMINATED transition.
+  terminationReason TerminationReason?
+  terminatedAt      DateTime?
+  terminationFee    Decimal?           @db.Decimal(12, 2)
+
+  /// Self-reference — builds the tenure chain across renewals.
+  renewedFromLeaseId String?
 
   version   Int       @default(1)
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
   deletedAt DateTime?
 
-  propertyGroup   PropertyGroup    @relation(fields: [propertyGroupId], references: [id], onDelete: Cascade)
-  property        Property         @relation(fields: [propertyId], references: [id], onDelete: Cascade)
-  tenant          Tenant           @relation(fields: [tenantId], references: [id])
-  unit            Unit             @relation(fields: [unitId], references: [id])
-  payments        Payment[]
-  leaseAddonBills LeaseAddonBill[]
-  utilityReadings UtilityReading[]
+  propertyGroup PropertyGroup @relation(fields: [propertyGroupId], references: [id], onDelete: Cascade)
+  property      Property      @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  tenant        Tenant        @relation(fields: [tenantId], references: [id])
+  unit          Unit          @relation(fields: [unitId], references: [id])
+  unitSlot      UnitSlot?     @relation(fields: [unitSlotId], references: [id])
+  renewedFrom   Lease?        @relation("LeaseRenewal", fields: [renewedFromLeaseId], references: [id])
+  renewedTo     Lease[]       @relation("LeaseRenewal")
+
+  rentSchedule       LeaseRentSchedule[]
+  documents          LeaseDocument[]
+  invoices           Invoice[]
+  payments           Payment[]
+  depositLedger      DepositLedger[]      @relation("DepositLedgerLease")
+  depositCarriedFrom DepositLedger[]      @relation("DepositLedgerRelatedLease")
+  moveOutInspections MoveOutInspection[]
 
   @@index([propertyGroupId, status])
   @@index([propertyId])
   @@index([tenantId])
   @@index([unitId, status])
+  @@index([unitSlotId, status])
+  @@index([status, endDate])
+  @@index([status, moveInDate])
   @@map("leases")
 }
 
-model Payment {
-  id              String         @id @default(cuid())
+/// Effective-dated rent. The billing job resolves rent by date, so history is
+/// never destroyed by a rent change.
+model LeaseRentSchedule {
+  id              String    @id @default(cuid())
   leaseId         String
   propertyGroupId String
-  periodStart     DateTime       @db.Date
-  periodEnd       DateTime       @db.Date
-  dueDate         DateTime       @db.Date
-  amountDue       Decimal        @db.Decimal(12, 2)
-  amountPaid      Decimal        @default(0) @db.Decimal(12, 2)
-  datePaid        DateTime?      @db.Date
-  paymentMethod   PaymentMethod?
-  status          PaymentStatus  @default(UNPAID)
-  paymentDetails  Json?          @db.JsonB
+  rentAmount      Decimal   @db.Decimal(12, 2)
+  effectiveFrom   DateTime  @db.Date
+  /// NULL until = current.
+  effectiveUntil  DateTime? @db.Date
+  reason          String?
+  changedBy       String?
 
   version   Int       @default(1)
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
   deletedAt DateTime?
 
-  lease               Lease                @relation(fields: [leaseId], references: [id])
-  propertyGroup       PropertyGroup       @relation("PropertyGroupPayments", fields: [propertyGroupId], references: [id])
-  paymentTransactions PaymentTransaction[]
+  lease         Lease         @relation(fields: [leaseId], references: [id], onDelete: Cascade)
+  propertyGroup PropertyGroup @relation(fields: [propertyGroupId], references: [id], onDelete: Cascade)
+  changedByUser User?         @relation("RentScheduleChangedBy", fields: [changedBy], references: [id], onDelete: SetNull)
 
-  @@unique([leaseId, periodStart])
+  @@index([leaseId, effectiveFrom])
+  @@index([propertyGroupId])
+  @@map("lease_rent_schedule")
+}
+
+model LeaseDocument {
+  id              String       @id @default(cuid())
+  leaseId         String
+  propertyGroupId String
+  documentType    DocumentType
+  /// Object storage key — not a local disk path.
+  fileUrl         String
+  fileName        String
+  mimeType        String
+  sizeBytes       Int
+  /// Gates exposure through the tenant portal.
+  isTenantVisible Boolean      @default(false)
+  uploadedBy      String
+
+  version   Int       @default(1)
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  lease          Lease         @relation(fields: [leaseId], references: [id], onDelete: Cascade)
+  propertyGroup  PropertyGroup @relation(fields: [propertyGroupId], references: [id], onDelete: Cascade)
+  uploadedByUser User          @relation("LeaseDocumentUploadedBy", fields: [uploadedBy], references: [id])
+
+  @@index([leaseId, documentType])
+  @@index([propertyGroupId])
+  @@map("lease_documents")
+}
+
+// =============================================================================
+// RENT BILLING TABLES (5)
+// =============================================================================
+
+/// The bill. `balance` is a GENERATED column created in the constraints
+/// migration and read through v_invoice_balances — it is deliberately absent
+/// from this model because Prisma cannot write generated columns.
+model Invoice {
+  id              String @id @default(cuid())
+  leaseId         String
+  propertyGroupId String
+  /// Assigned at issue, not at creation — drafts have no number.
+  invoiceNumber   String?
+
+  /// UNIQUE(leaseId, periodStart) is the idempotency guard that makes a
+  /// worker retry safe.
+  periodStart DateTime @db.Date
+  periodEnd   DateTime @db.Date
+
+  /// Both set on the DRAFT → ISSUED transition.
+  issuedAt DateTime?
+  dueDate  DateTime? @db.Date
+
+  status InvoiceStatus @default(DRAFT)
+  /// Snapshotted from the org at issue so a later currency change cannot
+  /// reinterpret this invoice.
+  currencyCode String @default("PHP") @db.Char(3)
+
+  /// Maintained from lines in the same transaction as any line write.
+  subtotal   Decimal @default(0) @db.Decimal(12, 2)
+  total      Decimal @default(0) @db.Decimal(12, 2)
+  /// Sum of confirmed allocations.
+  amountPaid Decimal @default(0) @db.Decimal(12, 2)
+
+  voidReason String? @db.Text
+
+  version   Int       @default(1)
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  lease         Lease               @relation(fields: [leaseId], references: [id], onDelete: Cascade)
+  propertyGroup PropertyGroup       @relation(fields: [propertyGroupId], references: [id], onDelete: Cascade)
+  lines         InvoiceLine[]
+  allocations   PaymentAllocation[]
+  depositEntries DepositLedger[]    @relation("DepositLedgerRelatedInvoice")
+
   @@index([propertyGroupId, status, dueDate])
+  @@index([leaseId, periodStart])
+  @@index([status, dueDate])
+  @@map("invoices")
+}
+
+/// Typed charges. Every charge the system can produce has a name, and rate is
+/// snapshotted so changing an add-on rate never rewrites an issued charge.
+model InvoiceLine {
+  id              String          @id @default(cuid())
+  invoiceId       String
+  propertyGroupId String
+  lineType        InvoiceLineType
+  /// Tenant-facing text, e.g. "Electricity 142 kWh @ ₱11.50".
+  description     String
+  quantity        Decimal         @default(1) @db.Decimal(12, 4)
+  unitRate        Decimal         @default(0) @db.Decimal(12, 4)
+  amount          Decimal         @db.Decimal(12, 2)
+
+  /// Provenance: unit_addon, utility_reading, lease_rent_schedule.
+  /// Makes every line traceable to why it exists.
+  sourceType String?
+  sourceId   String?
+
+  /// Set for prorated and metered lines whose window differs from the invoice.
+  periodStart DateTime? @db.Date
+  periodEnd   DateTime? @db.Date
+
+  version   Int       @default(1)
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  invoice       Invoice          @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  propertyGroup PropertyGroup    @relation(fields: [propertyGroupId], references: [id], onDelete: Cascade)
+  utilityReadings UtilityReading[]
+
+  @@index([invoiceId])
+  @@index([propertyGroupId])
+  @@index([sourceType, sourceId])
+  @@map("invoice_lines")
+}
+
+/// Money received. A payment attaches to the lease, then allocates to invoices.
+model Payment {
+  id              String @id @default(cuid())
+  propertyGroupId String
+  leaseId         String
+
+  amount       Decimal       @db.Decimal(12, 2)
+  currencyCode String        @default("PHP") @db.Char(3)
+  method       PaymentMethod
+  receivedAt   DateTime
+  /// OR number, GCash ref, deposit slip.
+  reference    String?
+
+  status PaymentStatus @default(CONFIRMED)
+  /// Tenant-submitted photo of a cash receipt or transfer slip.
+  proofUrl        String?
+  rejectionReason String? @db.Text
+
+  /// NULL recordedBy = tenant-initiated. confirmedBy = the staff member who
+  /// accepted it.
+  recordedBy  String?
+  confirmedBy String?
+  /// From the Idempotency-Key header — prevents double-charge on retry.
+  idempotencyKey String? @unique
+
+  version   Int       @default(1)
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  propertyGroup   PropertyGroup        @relation("PropertyGroupPayments", fields: [propertyGroupId], references: [id])
+  lease           Lease                @relation(fields: [leaseId], references: [id])
+  recordedByUser  User?                @relation("PaymentRecordedBy", fields: [recordedBy], references: [id], onDelete: SetNull)
+  confirmedByUser User?                @relation("PaymentConfirmedBy", fields: [confirmedBy], references: [id], onDelete: SetNull)
+  allocations     PaymentAllocation[]
+  transactions    PaymentTransaction[]
+
+  @@index([propertyGroupId, status, receivedAt])
   @@index([leaseId])
   @@map("payments")
 }
 
-model PaymentTransaction {
-  id               String            @id @default(cuid())
-  paymentId        String
-  initiatedBy      String?
-  transactionRef   String            @unique
-  externalRef      String?
-  gatewayName      String
-  amount           Decimal           @db.Decimal(12, 2)
-  status           TransactionStatus @default(PENDING)
-  failureReason    String?
-  expiresAt        DateTime?
-  providerResponse Json?             @db.JsonB
+/// payment → invoice. Default rule: oldest ISSUED invoice first.
+model PaymentAllocation {
+  id              String @id @default(cuid())
+  paymentId       String
+  invoiceId       String
+  propertyGroupId String
+  amount          Decimal @db.Decimal(12, 2)
+  allocatedAt     DateTime @default(now())
+  allocatedBy     String?
 
   version   Int       @default(1)
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
   deletedAt DateTime?
 
-  payment         Payment @relation(fields: [paymentId], references: [id])
-  initiatedByUser User?   @relation("PaymentTransactionInitiatedBy", fields: [initiatedBy], references: [id], onDelete: SetNull)
+  payment         Payment       @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  invoice         Invoice       @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  propertyGroup   PropertyGroup @relation(fields: [propertyGroupId], references: [id], onDelete: Cascade)
+  allocatedByUser User?         @relation("AllocationAllocatedBy", fields: [allocatedBy], references: [id], onDelete: SetNull)
 
   @@index([paymentId])
+  @@index([invoiceId])
+  @@index([propertyGroupId])
+  @@map("payment_allocations")
+}
+
+/// Gateway forensics. One payment may have several attempts.
+model PaymentTransaction {
+  id              String @id @default(cuid())
+  paymentId       String
+  propertyGroupId String
+  initiatedBy     String?
+  /// The webhook idempotency key. Replay with the same ref must not
+  /// double-credit.
+  transactionRef  String  @unique
+  externalRef     String?
+  gatewayName     String
+  amount          Decimal           @db.Decimal(12, 2)
+  status          TransactionStatus @default(PENDING)
+  failureReason   String?
+  /// Checkout sessions expire — a stale PENDING must not block a retry.
+  expiresAt       DateTime?
+  /// Raw payload for dispute forensics. Scrubbed of card data.
+  providerResponse Json?            @db.JsonB
+
+  version   Int       @default(1)
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  payment         Payment       @relation(fields: [paymentId], references: [id])
+  propertyGroup   PropertyGroup @relation(fields: [propertyGroupId], references: [id], onDelete: Cascade)
+  initiatedByUser User?         @relation("PaymentTransactionInitiatedBy", fields: [initiatedBy], references: [id], onDelete: SetNull)
+
+  @@index([paymentId])
+  @@index([propertyGroupId])
   @@map("payment_transactions")
 }
 
-model Notification {
+// =============================================================================
+// DEPOSIT & MOVE-OUT TABLES (2)
+// =============================================================================
+
+/// Signed entries; balance = SUM(amount). Append-only — a correction is a new
+/// opposing entry, never an update. Deposits are never moved by automation, so
+/// createdBy is always a real user.
+model DepositLedger {
   id              String           @id @default(cuid())
-  userId          String
-  propertyGroupId String?
-  type            NotificationType
-  channel         String
-  title           String
-  body            String           @db.Text
-  readAt          DateTime?
+  leaseId         String
+  propertyGroupId String
+  entryType       DepositEntryType
+  /// Signed. COLLECTED (+), everything else (−).
+  amount          Decimal          @db.Decimal(12, 2)
+  reason          String
+  evidenceUrl     String?
+  /// APPLIED_TO_RENT points at the invoice; CARRIED_FORWARD at the successor.
+  relatedInvoiceId String?
+  relatedLeaseId   String?
+  createdBy        String
 
   version   Int       @default(1)
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
   deletedAt DateTime?
 
-  user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
-  propertyGroup PropertyGroup? @relation(fields: [propertyGroupId], references: [id], onDelete: SetNull)
+  lease           Lease         @relation("DepositLedgerLease", fields: [leaseId], references: [id], onDelete: Cascade)
+  propertyGroup   PropertyGroup @relation(fields: [propertyGroupId], references: [id], onDelete: Cascade)
+  relatedInvoice  Invoice?      @relation("DepositLedgerRelatedInvoice", fields: [relatedInvoiceId], references: [id], onDelete: SetNull)
+  relatedLease    Lease?        @relation("DepositLedgerRelatedLease", fields: [relatedLeaseId], references: [id], onDelete: SetNull)
+  createdByUser   User          @relation("DepositEntryCreatedBy", fields: [createdBy], references: [id])
 
-  @@index([userId, readAt])
+  @@index([leaseId, createdAt])
   @@index([propertyGroupId])
-  @@map("notifications")
+  @@map("deposit_ledger")
 }
 
-model AuditTrail {
-  id        BigInt      @id @default(autoincrement())
-  userId    String?
-  action    AuditAction
-  tableName String
-  recordId  String
-  oldValues Json?       @db.JsonB
-  newValues Json?       @db.JsonB
-  ipAddress String?
-  requestId String?
-  sessionId String?
+/// Itemized condition record — the basis for DEDUCTION ledger entries.
+model MoveOutInspection {
+  id              String   @id @default(cuid())
+  leaseId         String
+  propertyGroupId String
+  inspectedAt     DateTime
+  inspectedBy     String
+  /// [{ area, condition, damageNote, proposedDeduction }]
+  items           Json     @db.JsonB
+  photoUrls       String[]
+  /// Tenant may acknowledge through the portal, which materially reduces
+  /// deposit disputes.
+  tenantAcknowledgedAt DateTime?
 
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  version   Int       @default(1)
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
 
-  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+  lease           Lease         @relation(fields: [leaseId], references: [id], onDelete: Cascade)
+  propertyGroup   PropertyGroup @relation(fields: [propertyGroupId], references: [id], onDelete: Cascade)
+  inspectedByUser User          @relation("InspectionInspectedBy", fields: [inspectedBy], references: [id])
 
-  @@index([tableName, recordId])
-  @@index([userId])
-  @@index([createdAt])
-  @@map("audit_trail")
+  @@index([leaseId])
+  @@index([propertyGroupId])
+  @@map("move_out_inspections")
 }
+
+// =============================================================================
+// ADD-ON & UTILITY TABLES (3)
+// =============================================================================
 
 model UnitAddonCatalog {
-  id               String           @id @default(cuid())
+  id String @id @default(cuid())
+  /// NULL = platform-wide; non-null = landlord custom.
   propertyGroupId  String?
   name             String
   category         String
   billingType      AddonBillingType
   billingFrequency AddonFrequency?
+  /// kWh | cubic_meter | kg | load — METERED only.
   unitOfMeasure    String?
   defaultRate      Decimal?         @db.Decimal(12, 4)
   isActive         Boolean          @default(true)
@@ -674,18 +1349,26 @@ model UnitAddonCatalog {
   @@map("unit_addon_catalog")
 }
 
+/// Effective-dated assignment. Assignment is per unit, not per slot — shared
+/// utilities are split across occupied slots by costSplitMode.
 model UnitAddon {
-  id              String    @id @default(cuid())
+  id              String @id @default(cuid())
   unitId          String
   addonCatalogId  String
   propertyGroupId String
-  rate            Decimal?  @db.Decimal(12, 4)
-  isIncluded      Boolean   @default(false)
+  /// Set when an add-on belongs to one bed (e.g. a private locker) rather
+  /// than the whole unit.
+  unitSlotId      String?
+  /// NULL → catalog default.
+  rate            Decimal?      @db.Decimal(12, 4)
+  isIncluded      Boolean       @default(false)
   meterNumber     String?
-  notes           String?   @db.Text
-  effectiveFrom   DateTime  @db.Date
-  effectiveUntil  DateTime? @db.Date
-  metadata        Json?     @db.JsonB
+  /// How a shared meter divides across bed-slot tenants.
+  costSplitMode   CostSplitMode @default(WHOLE_UNIT)
+  notes           String?       @db.Text
+  effectiveFrom   DateTime      @db.Date
+  effectiveUntil  DateTime?     @db.Date
+  metadata        Json?         @db.JsonB
 
   version   Int       @default(1)
   createdAt DateTime  @default(now())
@@ -693,9 +1376,9 @@ model UnitAddon {
   deletedAt DateTime?
 
   unit            Unit             @relation(fields: [unitId], references: [id], onDelete: Cascade)
+  unitSlot        UnitSlot?        @relation(fields: [unitSlotId], references: [id], onDelete: Cascade)
   addonCatalog    UnitAddonCatalog @relation(fields: [addonCatalogId], references: [id])
   propertyGroup   PropertyGroup    @relation(fields: [propertyGroupId], references: [id])
-  leaseAddonBills LeaseAddonBill[]
   utilityReadings UtilityReading[]
 
   @@index([unitId])
@@ -703,47 +1386,23 @@ model UnitAddon {
   @@map("unit_addons")
 }
 
-model LeaseAddonBill {
-  id               String          @id @default(cuid())
-  leaseId          String
-  unitAddonId      String
-  propertyGroupId  String
-  periodStart      DateTime        @db.Date
-  periodEnd        DateTime        @db.Date
-  dueDate          DateTime        @db.Date
-  amountDue        Decimal         @db.Decimal(12, 2)
-  amountPaid       Decimal         @default(0) @db.Decimal(12, 2)
-  status           AddonBillStatus @default(UNPAID)
-  utilityReadingId String?
-  notes            String?         @db.Text
-
-  version   Int       @default(1)
-  createdAt DateTime  @default(now())
-  updatedAt DateTime  @updatedAt
-  deletedAt DateTime?
-
-  lease          Lease           @relation(fields: [leaseId], references: [id])
-  unitAddon      UnitAddon       @relation(fields: [unitAddonId], references: [id])
-  propertyGroup  PropertyGroup   @relation(fields: [propertyGroupId], references: [id])
-  utilityReading UtilityReading? @relation(fields: [utilityReadingId], references: [id], onDelete: SetNull)
-
-  @@unique([leaseId, unitAddonId, periodStart])
-  @@index([propertyGroupId, status, dueDate])
-  @@index([leaseId])
-  @@map("lease_addon_bills")
-}
-
+/// Meter log. unitsConsumed and amountComputed are GENERATED columns created
+/// in the constraints migration and read through v_utility_readings.
 model UtilityReading {
   id              String   @id @default(cuid())
   unitAddonId     String
-  leaseId         String
   propertyGroupId String
   readingDate     DateTime @db.Date
+  /// previousReading auto-filled from the last row; CHECK current >= previous.
   previousReading Decimal  @db.Decimal(12, 4)
   currentReading  Decimal  @db.Decimal(12, 4)
+  /// Snapshotted at entry so a later rate change cannot alter a billed reading.
   ratePerUnit     Decimal  @db.Decimal(12, 4)
-  readBy          String
+  /// Set once billed. NULL = not yet billed — makes "which readings are
+  /// unbilled" a single indexed query instead of a reconciliation.
+  invoiceLineId   String?
   photoUrl        String?
+  readBy          String
   notes           String?  @db.Text
 
   version   Int       @default(1)
@@ -751,13 +1410,164 @@ model UtilityReading {
   updatedAt DateTime  @updatedAt
   deletedAt DateTime?
 
-  unitAddon       UnitAddon        @relation(fields: [unitAddonId], references: [id])
-  lease           Lease            @relation(fields: [leaseId], references: [id])
-  propertyGroup   PropertyGroup     @relation(fields: [propertyGroupId], references: [id])
-  readByUser      User             @relation("UtilityReadingReadBy", fields: [readBy], references: [id])
-  leaseAddonBills LeaseAddonBill[]
+  unitAddon     UnitAddon     @relation(fields: [unitAddonId], references: [id])
+  propertyGroup PropertyGroup @relation(fields: [propertyGroupId], references: [id])
+  invoiceLine   InvoiceLine?  @relation(fields: [invoiceLineId], references: [id], onDelete: SetNull)
+  readByUser    User          @relation("UtilityReadingReadBy", fields: [readBy], references: [id])
 
   @@index([unitAddonId, readingDate])
-  @@index([leaseId])
+  @@index([propertyGroupId])
+  @@index([invoiceLineId])
   @@map("utility_readings")
+}
+
+// =============================================================================
+// GROWTH & PLATFORM TABLES (3)
+// =============================================================================
+
+/// Public-site lead capture. A real worklist, not a fire-and-forget
+/// notification.
+model Inquiry {
+  id String @id @default(cuid())
+  /// Resolved from the listing so the inquiry reaches the right landlord.
+  propertyGroupId String
+  unitId          String?
+  unitSlotId      String?
+
+  name    String
+  email   String
+  phone   String?
+  message String  @db.Text
+
+  status InquiryStatus @default(NEW)
+  /// Closes the loop from public listing to signed lease.
+  convertedTenantId String?
+  /// Which page and campaign produced the lead.
+  sourcePath String?
+  utm        Json?   @db.JsonB
+
+  version   Int       @default(1)
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  propertyGroup   PropertyGroup @relation(fields: [propertyGroupId], references: [id], onDelete: Cascade)
+  unit            Unit?         @relation(fields: [unitId], references: [id], onDelete: SetNull)
+  unitSlot        UnitSlot?     @relation(fields: [unitSlotId], references: [id], onDelete: SetNull)
+  convertedTenant Tenant?       @relation("InquiryConvertedTenant", fields: [convertedTenantId], references: [id], onDelete: SetNull)
+  sourcedTenant   Tenant?       @relation("InquirySourcedTenant")
+
+  @@index([propertyGroupId, status])
+  @@index([createdAt])
+  @@map("inquiries")
+}
+
+/// Multi-channel outbox. Delivery state lives on the row so email and SMS
+/// failures are retriable rather than silently swallowed.
+model Notification {
+  id              String              @id @default(cuid())
+  userId          String
+  /// NULL for platform-level notices.
+  propertyGroupId String?
+  type            NotificationType
+  channel         NotificationChannel @default(IN_APP)
+  title           String
+  body            String              @db.Text
+  /// Deep-links into the relevant portal or dashboard screen.
+  actionUrl       String?
+
+  readAt       DateTime?
+  sentAt       DateTime?
+  failedAt     DateTime?
+  attemptCount Int       @default(0)
+  lastError    String?   @db.Text
+
+  version   Int       @default(1)
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  propertyGroup PropertyGroup? @relation(fields: [propertyGroupId], references: [id], onDelete: SetNull)
+
+  @@index([userId, readAt])
+  @@index([propertyGroupId])
+  @@index([channel, sentAt, failedAt])
+  @@map("notifications")
+}
+
+/// Immutable. ipAddress, requestId and userAgent must actually be populated —
+/// forensics is impossible without them.
+model AuditTrail {
+  id              BigInt      @id @default(autoincrement())
+  userId          String?
+  propertyGroupId String?
+  action          AuditAction
+  tableName       String
+  recordId        String
+  /// Snapshots. Secrets and password hashes excluded.
+  oldValues       Json?       @db.JsonB
+  newValues       Json?       @db.JsonB
+  ipAddress       String?
+  requestId       String?
+  userAgent       String?
+  sessionId       String?
+
+  createdAt DateTime @default(now())
+
+  user          User?          @relation(fields: [userId], references: [id], onDelete: SetNull)
+  propertyGroup PropertyGroup? @relation(fields: [propertyGroupId], references: [id], onDelete: SetNull)
+
+  @@index([tableName, recordId])
+  @@index([userId])
+  @@index([propertyGroupId, createdAt])
+  @@index([createdAt])
+  @@map("audit_trail")
+}
+
+// =============================================================================
+// READ-ONLY VIEWS
+//
+// Prisma cannot select GENERATED columns. Rather than paying a permanent
+// $queryRaw tax that bypasses the ORM and its scoping extension, the generated
+// columns stay the source of truth on the table and these views make them
+// ordinary, scopable reads. Created in the constraints migration — Prisma
+// Migrate does not manage views.
+// =============================================================================
+
+view InvoiceBalanceView {
+  id              String        @unique
+  propertyGroupId String
+  leaseId         String
+  invoiceNumber   String?
+  status          InvoiceStatus
+  currencyCode    String        @db.Char(3)
+  periodStart     DateTime      @db.Date
+  periodEnd       DateTime      @db.Date
+  dueDate         DateTime?     @db.Date
+  issuedAt        DateTime?
+  subtotal        Decimal       @db.Decimal(12, 2)
+  total           Decimal       @db.Decimal(12, 2)
+  amountPaid      Decimal       @db.Decimal(12, 2)
+  balance         Decimal       @db.Decimal(12, 2)
+
+  @@map("v_invoice_balances")
+}
+
+view UtilityReadingView {
+  id              String   @unique
+  propertyGroupId String
+  unitAddonId     String
+  readingDate     DateTime @db.Date
+  previousReading Decimal  @db.Decimal(12, 4)
+  currentReading  Decimal  @db.Decimal(12, 4)
+  ratePerUnit     Decimal  @db.Decimal(12, 4)
+  unitsConsumed   Decimal  @db.Decimal(12, 4)
+  amountComputed  Decimal  @db.Decimal(12, 2)
+  invoiceLineId   String?
+  photoUrl        String?
+  readBy          String
+  createdAt       DateTime
+
+  @@map("v_utility_readings")
 }
