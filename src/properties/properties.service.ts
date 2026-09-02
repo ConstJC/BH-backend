@@ -262,16 +262,36 @@ export class PropertiesService {
       'unit_per_property',
       { propertyId },
     );
+    const occupancyMode = dto.occupancyMode ?? 'WHOLE';
+    // capacity must equal the count of live slots, so a WHOLE unit is always 1
+    // and a SLOTTED unit gets exactly `capacity` slots created alongside it.
+    const capacity =
+      occupancyMode === 'SLOTTED' ? Math.max(1, dto.capacity ?? 1) : 1;
+
     const unit = await this.prisma.unit.create({
       data: {
         propertyId,
+        // Scope is denormalized onto the unit so the Prisma extension can
+        // filter without joining through the property.
+        propertyGroupId: property.propertyGroupId,
         unitType: dto.unitType,
         unitName: dto.unitName,
         monthlyRent: dto.monthlyRent,
         floorNumber: dto.floorNumber ?? undefined,
         maxOccupants: dto.maxOccupants ?? undefined,
+        occupancyMode,
+        capacity,
         status: 'AVAILABLE',
         metadata: (dto.metadata ?? undefined) as any,
+        slots:
+          occupancyMode === 'SLOTTED'
+            ? {
+                create: Array.from({ length: capacity }, (_, index) => ({
+                  propertyGroupId: property.propertyGroupId,
+                  slotLabel: `Bed ${index + 1}`,
+                })),
+              }
+            : undefined,
       },
     });
     await createAuditTrail(this.prisma, {

@@ -8,9 +8,10 @@ import {
   MinLength,
   MaxLength,
   Min,
+  Max,
 } from 'class-validator';
 import { Type } from 'class-transformer';
-import { UnitType } from '../../generated/prisma/client';
+import { OccupancyMode, UnitType } from '../../generated/prisma/client';
 
 export class CreateUnitDto {
   @ApiProperty({ enum: UnitType, example: 'BEDROOM' })
@@ -41,6 +42,28 @@ export class CreateUnitDto {
   @Min(1)
   @Type(() => Number)
   maxOccupants?: number;
+
+  /**
+   * WHOLE = one lease for the unit, no slots permitted.
+   * SLOTTED = every lease must carry a bed slot, and `capacity` slots are
+   * created with the unit. Enforced by a database trigger, not convention.
+   */
+  @ApiPropertyOptional({ enum: OccupancyMode, default: 'WHOLE' })
+  @IsOptional()
+  @IsEnum(OccupancyMode)
+  occupancyMode?: OccupancyMode;
+
+  @ApiPropertyOptional({
+    example: 4,
+    description:
+      'Number of bed slots when occupancyMode is SLOTTED. Ignored for WHOLE units.',
+  })
+  @IsOptional()
+  @IsNumber()
+  @Min(1)
+  @Max(64)
+  @Type(() => Number)
+  capacity?: number;
 
   @ApiPropertyOptional({ example: { furnished: true, sqm: 18 } })
   @IsOptional()

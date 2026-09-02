@@ -83,19 +83,45 @@ export class PropertyGroupsService {
           createdBy: userId,
         },
       });
+      // The creator is a member immediately, not a pending invitee —
+      // OrgScopeGuard rejects a membership whose acceptedAt is still null.
+      const now = new Date();
       await tx.propertyGroupMember.create({
         data: {
           propertyGroupId: group.id,
           userId,
           roleId: ownerRole.id,
+          invitedAt: now,
+          acceptedAt: now,
         },
       });
+
+      // Provision the trial or Free plan up front, so a new org always has a
+      // subscription to read limits and entitlements from.
+      const trialEndsAt =
+        freePlan.trialDays > 0
+          ? new Date(now.getTime() + freePlan.trialDays * 86_400_000)
+          : null;
+      const periodEnd = new Date(now);
+      periodEnd.setMonth(periodEnd.getMonth() + 1);
+
       await tx.subscription.create({
         data: {
           propertyGroupId: group.id,
           subscriptionPlanId: freePlan.id,
-          startedAt: new Date(),
-          status: 'ACTIVE',
+          status: trialEndsAt ? 'TRIALING' : 'ACTIVE',
+          provisioningMode: 'SELF_SERVE',
+          currentPeriodStart: now,
+          currentPeriodEnd: periodEnd,
+          trialEndsAt,
+          events: {
+            create: {
+              eventType: 'CREATED',
+              toPlanId: freePlan.id,
+              effectiveAt: now,
+              actorUserId: userId,
+            },
+          },
         },
       });
       await createAuditTrail(tx as any, {
@@ -511,80 +537,109 @@ export class PropertyGroupsService {
     };
   }
 
+  /**
+   * Income, occupancy and arrears for the organization dashboard.
+   *
+   * Money now comes from two tables, because a bill and a receipt are two
+   * different things: revenue is the sum of confirmed PAYMENTS (what actually
+   * arrived) while arrears is the sum of unpaid INVOICE balances (what is still
+   * owed). Under v2.1's single payments table those two numbers could not be
+   * told apart.
+   *
+   * Every figure is aggregated in the database. No endpoint should depend on
+   * the client fetching all the rows and reducing them.
+   */
   async getOverviewStats(propertyGroupId: string) {
-    const [totalProperties, allUnits, tenantRows, activeLeases, allPayments] =
-      await Promise.all([
-        this.prisma.property.count({
-          where: { propertyGroupId, deletedAt: null },
-        }),
-        this.prisma.unit.findMany({
-          where: { property: { propertyGroupId }, deletedAt: null },
-          select: { status: true },
-        }),
-        this.prisma.lease.findMany({
-          where: {
-            propertyGroupId,
-            deletedAt: null,
-            tenant: { deletedAt: null },
-          },
-          distinct: ['tenantId'],
-          select: { tenant: { select: { status: true } } },
-        }),
-        this.prisma.lease.count({
-          where: {
-            unit: { property: { propertyGroupId } },
-            status: 'ACTIVE',
-            deletedAt: null,
-          },
-        }),
-        this.prisma.payment.findMany({
-          where: {
-            lease: { unit: { property: { propertyGroupId } } },
-            deletedAt: null,
-          },
-          select: { status: true, amountDue: true, amountPaid: true },
-        }),
-      ]);
+    const thirtyDaysOut = new Date();
+    thirtyDaysOut.setDate(thirtyDaysOut.getDate() + 30);
 
-    const totalUnits = allUnits.length;
-    const occupiedUnits = allUnits.filter(
-      (u) => u.status === 'OCCUPIED',
-    ).length;
-    const availableUnits = allUnits.filter(
-      (u) => u.status === 'AVAILABLE',
-    ).length;
+    const [
+      totalProperties,
+      unitsByStatus,
+      tenantsByStatus,
+      activeLeases,
+      expiringLeases,
+      revenue,
+      arrears,
+      unpaidInvoices,
+      overdueInvoices,
+      depositLiability,
+    ] = await Promise.all([
+      this.prisma.property.count({ where: { propertyGroupId } }),
+      this.prisma.unit.groupBy({
+        by: ['status'],
+        where: { propertyGroupId },
+        _count: { _all: true },
+      }),
+      this.prisma.tenant.groupBy({
+        by: ['status'],
+        where: { propertyGroupId },
+        _count: { _all: true },
+      }),
+      this.prisma.lease.count({ where: { propertyGroupId, status: 'ACTIVE' } }),
+      this.prisma.lease.count({
+        where: {
+          propertyGroupId,
+          status: 'ACTIVE',
+          endDate: { not: null, lte: thirtyDaysOut },
+        },
+      }),
+      this.prisma.payment.aggregate({
+        where: { propertyGroupId, status: 'CONFIRMED' },
+        _sum: { amount: true },
+      }),
+      // Balance is a generated column, so it is read through the view — which
+      // also keeps the read inside the scoping extension.
+      this.prisma.invoiceBalanceView.aggregate({
+        where: {
+          propertyGroupId,
+          status: { in: ['ISSUED', 'PARTIAL', 'OVERDUE'] },
+        },
+        _sum: { balance: true },
+      }),
+      this.prisma.invoice.count({
+        where: { propertyGroupId, status: { in: ['ISSUED', 'PARTIAL'] } },
+      }),
+      this.prisma.invoice.count({
+        where: { propertyGroupId, status: 'OVERDUE' },
+      }),
+      this.prisma.depositLedger.aggregate({
+        where: { propertyGroupId },
+        _sum: { amount: true },
+      }),
+    ]);
 
-    const totalTenants = tenantRows.length;
-    const activeTenants = tenantRows.filter(
-      (t) => t.tenant.status === 'ACTIVE',
-    ).length;
+    const countOf = <T extends { _count: { _all: number } }>(
+      rows: T[],
+      match: (row: T) => boolean,
+    ) => rows.filter(match).reduce((sum, row) => sum + row._count._all, 0);
 
-    const totalRevenue = allPayments
-      .filter((p) => p.status === 'PAID')
-      .reduce((sum, p) => sum + Number(p.amountPaid), 0);
-
-    const pendingPayments = allPayments.filter(
-      (p) => p.status === 'UNPAID',
-    ).length;
-
-    const overduePayments = allPayments.filter(
-      (p) => p.status === 'OVERDUE',
-    ).length;
-
-    const occupancyRate =
-      totalUnits > 0 ? (occupiedUnits / totalUnits) * 100 : 0;
+    const totalUnits = countOf(unitsByStatus, () => true);
+    // A slotted unit with some beds taken is occupied inventory, which is why
+    // PARTIALLY_OCCUPIED belongs on this side of the occupancy ratio.
+    const occupiedUnits = countOf(unitsByStatus, (row) =>
+      row.status === 'OCCUPIED' || row.status === 'PARTIALLY_OCCUPIED',
+    );
 
     return {
       totalProperties,
       totalUnits,
       occupiedUnits,
-      availableUnits,
-      totalTenants,
-      activeTenants,
-      totalRevenue,
-      pendingPayments,
-      overduePayments,
-      occupancyRate: Math.round(occupancyRate * 100) / 100,
+      availableUnits: countOf(unitsByStatus, (row) => row.status === 'AVAILABLE'),
+      reservedUnits: countOf(unitsByStatus, (row) => row.status === 'RESERVED'),
+      totalTenants: countOf(tenantsByStatus, () => true),
+      activeTenants: countOf(tenantsByStatus, (row) => row.status === 'ACTIVE'),
+      activeLeases,
+      expiringLeases,
+      totalRevenue: Number(revenue._sum.amount ?? 0),
+      arrears: Number(arrears._sum.balance ?? 0),
+      unpaidInvoices,
+      overdueInvoices,
+      depositLiability: Number(depositLiability._sum.amount ?? 0),
+      occupancyRate:
+        totalUnits > 0
+          ? Math.round((occupiedUnits / totalUnits) * 10000) / 100
+          : 0,
     };
   }
 }

@@ -6,7 +6,11 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
-import { AuditAction, UserType } from '../generated/prisma/client';
+import {
+  AuditAction,
+  type TenantStatus,
+  UserType,
+} from '../generated/prisma/client';
 import { createAuditTrail } from '../common/helpers/audit.helper';
 import { checkSubscriptionLimit } from '../common/helpers/subscription-limit.helper';
 import { CreateTenantDto } from './dto/create-tenant.dto';
@@ -48,52 +52,46 @@ export class TenantsService {
       );
     }
 
-    const [landlord, existingUserByEmail, existingTenantByEmail, tenants] =
-      await Promise.all([
-        this.prisma.user.findUnique({
-          where: { id: userId },
-          select: { firstName: true, lastName: true, email: true },
-        }),
-        this.prisma.user.findUnique({
-          where: { email },
-          select: { id: true, deletedAt: true, userType: true },
-        }),
-        this.prisma.tenant.findFirst({
-          where: { email, deletedAt: null },
-          select: { id: true },
-        }),
-        this.prisma.tenant.findMany({
-          where: { deletedAt: null },
-          select: { id: true, phone: true },
-        }),
-      ]);
+    // Uniqueness is scoped to this organization and resolved by the indexes
+    // uq_tenant_email_org / uq_tenant_phone_org. v2.1 checked globally, so one
+    // landlord's tenant blocked another's, and it did the phone check by
+    // loading every tenant row and normalizing in memory.
+    const [landlord, existingUserByEmail, duplicateInOrg] = await Promise.all([
+      this.prisma.user.findUnique({
+        where: { id: userId },
+        select: { firstName: true, lastName: true, email: true },
+      }),
+      this.prisma.user.findUnique({
+        where: { email },
+        select: { id: true, deletedAt: true, userType: true },
+      }),
+      this.prisma.tenant.findFirst({
+        where: { OR: [{ email }, { phone }] },
+        select: { id: true, email: true, phone: true },
+      }),
+    ]);
 
-    if (existingUserByEmail) {
-      if (existingUserByEmail.userType === UserType.TENANT) {
-        throw new ConflictException(
-          'A tenant account with this email already exists',
-        );
-      }
-      if (existingUserByEmail.deletedAt) {
-        throw new ConflictException(
-          'This email is already reserved by an archived account',
-        );
-      }
+    if (duplicateInOrg) {
       throw new ConflictException(
-        'This email is already used by another account',
+        duplicateInOrg.email === email
+          ? 'A tenant with this email already exists in this organization'
+          : 'A tenant with this phone number already exists in this organization',
       );
     }
 
-    if (existingTenantByEmail) {
-      throw new ConflictException('A tenant with this email already exists');
-    }
+    // A portal login is unique platform-wide, so a person already renting from
+    // another landlord keeps their single account. The tenant row is created
+    // unlinked and POST /tenants/:id/invite attaches the login — which is why
+    // the same email is permitted in a second organization.
+    const reuseExistingTenantAccount =
+      existingUserByEmail?.userType === UserType.TENANT &&
+      !existingUserByEmail.deletedAt;
 
-    const duplicatePhoneTenant = tenants.find(
-      (tenant) => normalizePhone(tenant.phone) === normalizedPhone,
-    );
-    if (duplicatePhoneTenant) {
+    if (existingUserByEmail && !reuseExistingTenantAccount) {
       throw new ConflictException(
-        'A tenant with this phone number already exists',
+        existingUserByEmail.deletedAt
+          ? 'This email is already reserved by an archived account'
+          : 'This email is already used by another account',
       );
     }
 
@@ -110,31 +108,37 @@ export class TenantsService {
     );
 
     const tenant = await this.prisma.$transaction(async (tx) => {
-      const tenantUser = await tx.user.create({
-        data: {
-          email,
-          password: passwordHash,
-          firstName,
-          lastName,
-          role: 'USER',
-          userType: UserType.TENANT,
-          phone,
-          isActive: false,
-          resetPasswordToken: setupToken,
-          resetPasswordExpires: setupTokenExpires,
-        },
-        select: { id: true },
-      });
+      // Only provision a login when this person has none yet. tenant.userId is
+      // unique, so an existing account cannot be attached to a second tenant
+      // row here — the invite endpoint owns that link.
+      const tenantUser = reuseExistingTenantAccount
+        ? null
+        : await tx.user.create({
+            data: {
+              email,
+              password: passwordHash,
+              firstName,
+              lastName,
+              role: 'USER',
+              userType: UserType.TENANT,
+              phone,
+              isActive: false,
+              resetPasswordToken: setupToken,
+              resetPasswordExpires: setupTokenExpires,
+            },
+            select: { id: true },
+          });
 
       const createdTenant = await tx.tenant.create({
         data: {
+          propertyGroupId: pgId,
           firstName,
           lastName,
           phone,
           email,
           emergencyContact: (dto.emergencyContact ?? undefined) as any,
           status: 'ACTIVE',
-          userId: tenantUser.id,
+          userId: tenantUser?.id ?? null,
         },
       });
 
@@ -156,152 +160,102 @@ export class TenantsService {
     const landlordDisplayName =
       landlordName || landlord?.email || 'your landlord';
 
-    try {
-      await this.mailService.sendTenantAccountCreatedByLandlord({
-        email,
-        tenantFirstName: firstName,
-        landlordName: landlordDisplayName,
-        setupToken,
-      });
-    } catch (error) {
-      this.logger.error(
-        `Tenant created but setup email failed for ${email}`,
-        error as Error,
-      );
+    // Nothing to set up when the person already has a portal login.
+    if (!reuseExistingTenantAccount) {
+      try {
+        await this.mailService.sendTenantAccountCreatedByLandlord({
+          email,
+          tenantFirstName: firstName,
+          landlordName: landlordDisplayName,
+          setupToken,
+        });
+      } catch (error) {
+        this.logger.error(
+          `Tenant created but setup email failed for ${email}`,
+          error as Error,
+        );
+      }
     }
 
     return tenant;
   }
 
+  /**
+   * Lists the organization's tenants.
+   *
+   * Queries TENANTS by its scope column. v2.1 listed LEASES and projected a
+   * tenant out of each one, so a tenant created before their lease existed —
+   * a prospect, or anyone added ahead of signing — was invisible to their own
+   * organization. It also paginated in memory after fetching every row.
+   */
   async findAll(pgId: string, pagination: PaginationDto, status?: string) {
     const { page = 1, limit = 20 } = pagination;
     const skip = (page - 1) * limit;
-    const where: any = {
-      deletedAt: null,
-      propertyGroupId: pgId,
-      tenant: { deletedAt: null, ...(status ? { status } : {}) },
-      unit: {
-        deletedAt: null,
-        property: { deletedAt: null },
-      },
-    };
 
-    const leases = await this.prisma.lease.findMany({
-      where,
-      orderBy: [{ createdAt: 'desc' }],
-      include: {
-        tenant: {
-          select: {
-            id: true,
-            userId: true,
-            firstName: true,
-            lastName: true,
-            phone: true,
-            email: true,
-            internalNotes: true,
-            emergencyContact: true,
-            status: true,
-            createdAt: true,
-            updatedAt: true,
-          },
-        },
-        unit: {
-          select: {
-            id: true,
-            unitName: true,
-            property: {
-              select: { id: true, propertyName: true },
+    const where = status
+      ? { status: status as TenantStatus }
+      : {};
+
+    const [total, tenants] = await Promise.all([
+      this.prisma.tenant.count({ where }),
+      this.prisma.tenant.findMany({
+        where,
+        orderBy: [{ createdAt: 'desc' }],
+        skip,
+        take: limit,
+        include: {
+          // Live leases first, so the caller can show the current unit or bed
+          // without a second round trip.
+          leases: {
+            orderBy: [{ status: 'asc' }, { startDate: 'desc' }],
+            select: {
+              id: true,
+              leaseNumber: true,
+              status: true,
+              startDate: true,
+              endDate: true,
+              unit: {
+                select: {
+                  id: true,
+                  unitName: true,
+                  occupancyMode: true,
+                  property: { select: { id: true, propertyName: true } },
+                },
+              },
+              unitSlot: { select: { id: true, slotLabel: true } },
             },
           },
         },
-      },
-    });
+      }),
+    ]);
 
-    const preferredLeaseByTenant = new Map<string, (typeof leases)[number]>();
-    for (const lease of leases) {
-      const existing = preferredLeaseByTenant.get(lease.tenantId);
-      if (!existing) {
-        preferredLeaseByTenant.set(lease.tenantId, lease);
-        continue;
-      }
-
-      const currentIsActive = existing.status === 'ACTIVE';
-      const nextIsActive = lease.status === 'ACTIVE';
-      if (!currentIsActive && nextIsActive) {
-        preferredLeaseByTenant.set(lease.tenantId, lease);
-        continue;
-      }
-
-      const existingTs = existing.createdAt.getTime();
-      const nextTs = lease.createdAt.getTime();
-      if (nextTs > existingTs) {
-        preferredLeaseByTenant.set(lease.tenantId, lease);
-      }
-    }
-
-    const tenantLeaseRows = Array.from(preferredLeaseByTenant.values()).sort(
-      (a, b) => b.createdAt.getTime() - a.createdAt.getTime(),
-    );
-    const total = tenantLeaseRows.length;
-    const pageRows = tenantLeaseRows.slice(skip, skip + limit);
-
-    const data = pageRows.map((lease) => ({
-      id: lease.tenant.id,
-      userId: lease.tenant.userId,
-      firstName: lease.tenant.firstName,
-      lastName: lease.tenant.lastName,
-      phone: lease.tenant.phone,
-      email: lease.tenant.email,
-      internalNotes: lease.tenant.internalNotes,
-      emergencyContact: lease.tenant.emergencyContact,
-      status: lease.tenant.status,
-      createdAt: lease.tenant.createdAt,
-      updatedAt: lease.tenant.updatedAt,
-      leases: [
-        {
-          id: lease.id,
-          status: lease.status,
-          unit: {
-            id: lease.unit.id,
-            unitName: lease.unit.unitName,
-            property: lease.unit.property,
-          },
-        },
-      ],
+    const data = tenants.map((tenant) => ({
+      ...tenant,
       activeLease:
-        lease.status === 'ACTIVE'
-          ? {
-              id: lease.id,
-              unit: {
-                id: lease.unit.id,
-                unitName: lease.unit.unitName,
-                property: lease.unit.property,
-              },
-            }
-          : undefined,
+        tenant.leases.find((lease) => lease.status === 'ACTIVE') ??
+        tenant.leases.find((lease) => lease.status === 'PENDING_MOVE_IN'),
     }));
+
     const meta: PaginationMeta = { page, limit, total };
     return { data, meta };
   }
 
   async findOne(pgId: string, tenantId: string) {
-    const tenant = await this.prisma.tenant.findFirst({
-      where: {
-        id: tenantId,
-        deletedAt: null,
-        leases: { some: { propertyGroupId: pgId, deletedAt: null } },
-      },
+    const tenant = await this.prisma.tenant.findUnique({
+      where: { id: tenantId },
       include: {
         leases: {
-          where: { propertyGroupId: pgId, deletedAt: null },
+          orderBy: [{ startDate: 'desc' }],
           include: {
             unit: {
               select: {
                 unitName: true,
                 floorNumber: true,
+                occupancyMode: true,
                 property: { select: { id: true, propertyName: true } },
               },
             },
+            unitSlot: { select: { id: true, slotLabel: true } },
           },
         },
       },
@@ -309,26 +263,47 @@ export class TenantsService {
     if (!tenant) {
       throw new NotFoundException('Tenant not found');
     }
-    const paymentSummary = await this.prisma.payment.aggregate({
-      where: {
-        lease: { tenantId, propertyGroupId: pgId, deletedAt: null },
-        deletedAt: null,
-      },
-      _sum: { amountDue: true, amountPaid: true },
-      _count: true,
-    });
-    const overdueCount = await this.prisma.payment.count({
-      where: {
-        lease: { tenantId, propertyGroupId: pgId, deletedAt: null },
-        deletedAt: null,
-        status: 'OVERDUE',
-      },
-    });
-    const totalDue = Number(paymentSummary._sum.amountDue ?? 0);
-    const totalPaid = Number(paymentSummary._sum.amountPaid ?? 0);
+
+    const leaseIds = tenant.leases.map((lease) => lease.id);
+
+    // Billed and received are separate figures now: what was invoiced comes
+    // from INVOICES, what arrived comes from PAYMENTS, and the outstanding
+    // balance is the generated column read through the view.
+    const [billed, received, outstanding, overdueCount, deposit] =
+      await Promise.all([
+        this.prisma.invoice.aggregate({
+          where: { leaseId: { in: leaseIds }, status: { not: 'VOID' } },
+          _sum: { total: true },
+        }),
+        this.prisma.payment.aggregate({
+          where: { leaseId: { in: leaseIds }, status: 'CONFIRMED' },
+          _sum: { amount: true },
+        }),
+        this.prisma.invoiceBalanceView.aggregate({
+          where: {
+            leaseId: { in: leaseIds },
+            status: { in: ['ISSUED', 'PARTIAL', 'OVERDUE'] },
+          },
+          _sum: { balance: true },
+        }),
+        this.prisma.invoice.count({
+          where: { leaseId: { in: leaseIds }, status: 'OVERDUE' },
+        }),
+        this.prisma.depositLedger.aggregate({
+          where: { leaseId: { in: leaseIds } },
+          _sum: { amount: true },
+        }),
+      ]);
+
     return {
       ...tenant,
-      paymentSummary: { totalDue, totalPaid, overdueCount },
+      invoiceSummary: {
+        totalBilled: Number(billed._sum.total ?? 0),
+        totalPaid: Number(received._sum.amount ?? 0),
+        outstanding: Number(outstanding._sum.balance ?? 0),
+        overdueCount,
+      },
+      depositBalance: Number(deposit._sum.amount ?? 0),
     };
   }
 
@@ -342,7 +317,7 @@ export class TenantsService {
       where: {
         id: tenantId,
         deletedAt: null,
-        leases: { some: { propertyGroupId: pgId, deletedAt: null } },
+
       },
     });
     if (!tenant) {
@@ -373,7 +348,7 @@ export class TenantsService {
       where: {
         id: tenantId,
         deletedAt: null,
-        leases: { some: { propertyGroupId: pgId, deletedAt: null } },
+
       },
     });
     if (!tenant) {

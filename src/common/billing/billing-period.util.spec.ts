@@ -1,0 +1,216 @@
+import {
+  addDays,
+  cutoffDateFor,
+  daysBetweenInclusive,
+  daysInMonth,
+  dueDateFor,
+  firstPeriod,
+  isOnOrAfter,
+  isOnOrBefore,
+  isSameDay,
+  nextPeriod,
+  periodContaining,
+  periodsThrough,
+  resolveBillingDay,
+  startOfDay,
+  todayInTimezone,
+  utcDate,
+} from './billing-period.util';
+
+const d = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
+const iso = (date: Date) => date.toISOString().slice(0, 10);
+
+describe('billing period arithmetic', () => {
+  describe('resolveBillingDay', () => {
+    it('clamps a 31st billing day to the last day of a short month', () => {
+      // v2.1 capped billingDay at 28 to dodge this. v4 clamps instead, so
+      // month-end billing is expressible.
+      expect(iso(resolveBillingDay(2026, 1, 31))).toBe('2026-02-28'); // Feb
+      expect(iso(resolveBillingDay(2026, 3, 31))).toBe('2026-04-30'); // Apr
+      expect(iso(resolveBillingDay(2026, 2, 31))).toBe('2026-03-31'); // Mar
+    });
+
+    it('handles February in a leap year', () => {
+      expect(daysInMonth(2028, 1)).toBe(29);
+      expect(iso(resolveBillingDay(2028, 1, 30))).toBe('2028-02-29');
+    });
+
+    it('clamps out-of-range input rather than producing a wild date', () => {
+      expect(iso(resolveBillingDay(2026, 0, 0))).toBe('2026-01-01');
+      expect(iso(resolveBillingDay(2026, 0, 99))).toBe('2026-01-31');
+    });
+  });
+
+  describe('periodContaining', () => {
+    it('runs from one anchor to the day before the next', () => {
+      const period = periodContaining(d('2026-09-20'), 15);
+      expect(iso(period.periodStart)).toBe('2026-09-15');
+      expect(iso(period.periodEnd)).toBe('2026-10-14');
+    });
+
+    it('falls back to the previous month before this month’s anchor', () => {
+      const period = periodContaining(d('2026-09-03'), 15);
+      expect(iso(period.periodStart)).toBe('2026-08-15');
+      expect(iso(period.periodEnd)).toBe('2026-09-14');
+    });
+
+    it('treats the anchor day itself as the start of the new period', () => {
+      const period = periodContaining(d('2026-09-15'), 15);
+      expect(iso(period.periodStart)).toBe('2026-09-15');
+    });
+
+    it('gives a first-of-month lease a calendar month', () => {
+      const period = periodContaining(d('2026-09-10'), 1);
+      expect(iso(period.periodStart)).toBe('2026-09-01');
+      expect(iso(period.periodEnd)).toBe('2026-09-30');
+    });
+
+    it('rolls a January anchor back into the previous year', () => {
+      const period = periodContaining(d('2026-01-05'), 15);
+      expect(iso(period.periodStart)).toBe('2025-12-15');
+      expect(iso(period.periodEnd)).toBe('2026-01-14');
+    });
+  });
+
+  describe('nextPeriod', () => {
+    it('advances a month-end lease across a short month without drifting', () => {
+      // The trap: clamping to Feb 28 must not pin every later period to the
+      // 28th. The anchor stays 31 and re-resolves each month.
+      let period = periodContaining(d('2026-01-31'), 31);
+      expect(iso(period.periodStart)).toBe('2026-01-31');
+      expect(iso(period.periodEnd)).toBe('2026-02-27');
+
+      period = nextPeriod(period, 31);
+      expect(iso(period.periodStart)).toBe('2026-02-28');
+      expect(iso(period.periodEnd)).toBe('2026-03-30');
+
+      period = nextPeriod(period, 31);
+      expect(iso(period.periodStart)).toBe('2026-03-31');
+      expect(iso(period.periodEnd)).toBe('2026-04-29');
+    });
+
+    it('advances across a year boundary', () => {
+      const period = nextPeriod(periodContaining(d('2026-12-01'), 1), 1);
+      expect(iso(period.periodStart)).toBe('2027-01-01');
+      expect(iso(period.periodEnd)).toBe('2027-01-31');
+    });
+  });
+
+  describe('firstPeriod', () => {
+    it('is the full cycle containing the move-in, not a stub', () => {
+      // A stub period would make the daily rate rent ÷ 17 and bill a full
+      // month's rent for half a month. Proration belongs on the line.
+      const partial = firstPeriod(d('2026-07-20'), 1);
+      expect(iso(partial.periodStart)).toBe('2026-07-01');
+      expect(iso(partial.periodEnd)).toBe('2026-07-31');
+    });
+
+    it('handles a move-in on the billing anchor', () => {
+      const aligned = firstPeriod(d('2026-07-15'), 15);
+      expect(iso(aligned.periodStart)).toBe('2026-07-15');
+      expect(iso(aligned.periodEnd)).toBe('2026-08-14');
+    });
+  });
+
+  describe('periodsThrough', () => {
+    it('backfills every missed period rather than skipping to today', () => {
+      // This is what makes a worker that missed its window recoverable.
+      const periods = periodsThrough(d('2026-06-01'), 1, d('2026-09-15'));
+      expect(periods.map((p) => iso(p.periodStart))).toEqual([
+        '2026-06-01',
+        '2026-07-01',
+        '2026-08-01',
+        '2026-09-01',
+      ]);
+    });
+
+    it('anchors periods on the billing day even for a mid-cycle move-in', () => {
+      // Re-running the worker must produce the same periodStart values, or
+      // UNIQUE(leaseId, periodStart) stops being an idempotency guard.
+      const periods = periodsThrough(d('2026-06-20'), 1, d('2026-08-05'));
+      expect(periods.map((p) => iso(p.periodStart))).toEqual([
+        '2026-06-01',
+        '2026-07-01',
+        '2026-08-01',
+      ]);
+    });
+
+    it('returns one period when the lease started this cycle', () => {
+      const periods = periodsThrough(d('2026-09-01'), 1, d('2026-09-15'));
+      expect(periods).toHaveLength(1);
+    });
+
+    it('returns nothing for a lease that has not started', () => {
+      expect(periodsThrough(d('2026-12-01'), 1, d('2026-09-15'))).toEqual([]);
+    });
+
+    it('stops at the guard rail instead of looping forever', () => {
+      const periods = periodsThrough(d('1990-01-01'), 1, d('2026-09-15'), 12);
+      expect(periods).toHaveLength(12);
+    });
+  });
+
+  describe('due and cutoff dates', () => {
+    it('sets the due date grace days after the period opens', () => {
+      const period = periodContaining(d('2026-09-10'), 1);
+      expect(iso(dueDateFor(period, 3))).toBe('2026-09-04');
+      expect(iso(dueDateFor(period, 0))).toBe('2026-09-01');
+    });
+
+    it('sets the cutoff so metered readings have a window to land', () => {
+      const period = periodContaining(d('2026-09-10'), 1);
+      expect(iso(cutoffDateFor(period, 3))).toBe('2026-09-04');
+    });
+  });
+
+  describe('day helpers', () => {
+    it('counts inclusive days, so one date twice is one day', () => {
+      expect(daysBetweenInclusive(d('2026-09-01'), d('2026-09-01'))).toBe(1);
+      expect(daysBetweenInclusive(d('2026-09-01'), d('2026-09-30'))).toBe(30);
+      expect(daysBetweenInclusive(d('2026-02-01'), d('2026-02-28'))).toBe(28);
+    });
+
+    it('adds and subtracts days across month boundaries', () => {
+      expect(iso(addDays(d('2026-08-31'), 1))).toBe('2026-09-01');
+      expect(iso(addDays(d('2026-09-01'), -1))).toBe('2026-08-31');
+    });
+
+    it('strips a time component so a Date round-trips a date column', () => {
+      expect(startOfDay(new Date('2026-09-15T23:45:00.000Z')).toISOString()).toBe(
+        '2026-09-15T00:00:00.000Z',
+      );
+    });
+
+    it('compares calendar dates, ignoring time', () => {
+      expect(isSameDay(new Date('2026-09-15T01:00:00Z'), d('2026-09-15'))).toBe(true);
+      expect(isOnOrBefore(d('2026-09-15'), d('2026-09-15'))).toBe(true);
+      expect(isOnOrAfter(d('2026-09-15'), d('2026-09-15'))).toBe(true);
+      expect(isOnOrBefore(d('2026-09-16'), d('2026-09-15'))).toBe(false);
+    });
+
+    it('builds a UTC calendar date', () => {
+      expect(utcDate(2026, 8, 15).toISOString()).toBe('2026-09-15T00:00:00.000Z');
+    });
+  });
+
+  describe('todayInTimezone', () => {
+    it('uses the organization’s local date, not the server’s', () => {
+      // 15 Sep 23:30 UTC is already 16 Sep in Manila (UTC+8). Billing in
+      // server time would fire a day early for every Philippine landlord.
+      const instant = new Date('2026-09-15T23:30:00.000Z');
+      expect(iso(todayInTimezone('Asia/Manila', instant))).toBe('2026-09-16');
+      expect(iso(todayInTimezone('UTC', instant))).toBe('2026-09-15');
+    });
+
+    it('handles a timezone behind UTC', () => {
+      const instant = new Date('2026-09-16T02:00:00.000Z');
+      expect(iso(todayInTimezone('America/Los_Angeles', instant))).toBe('2026-09-15');
+    });
+
+    it('defaults to the current instant when none is given', () => {
+      // The worker calls this with no argument on every tick.
+      const today = todayInTimezone('Asia/Manila');
+      expect(today.toISOString()).toMatch(/T00:00:00\.000Z$/);
+    });
+  });
+});
