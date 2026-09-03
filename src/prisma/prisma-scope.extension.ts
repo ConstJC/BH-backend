@@ -1,5 +1,9 @@
 import { Prisma } from "../generated/prisma/client";
 import { currentScope } from "../common/scope/org-scope.context";
+import {
+  RELATION_MAP,
+  SOFT_DELETABLE_MODELS,
+} from "./relation-map.generated";
 
 /**
  * How a model relates to organization scope.
@@ -50,40 +54,61 @@ const SCOPE_CONFIG = {
   Notification: "SHARED",
 } satisfies Partial<Record<Prisma.ModelName, ScopeKind>>;
 
-/** Models carrying a deletedAt column, so reads can exclude soft-deleted rows. */
-const SOFT_DELETABLE = new Set<string>([
-  "User",
-  "UserAddress",
-  "PropertyGroup",
-  "OrgRole",
-  "PropertyGroupMember",
-  "FeatureMenu",
-  "FeaturePermission",
-  "SubscriptionPlanMenu",
-  "SubscriptionPlanPermission",
-  "SubscriptionPlan",
-  "Subscription",
-  "SubscriptionInvoice",
-  "Property",
-  "Unit",
-  "UnitSlot",
-  "Tenant",
-  "Lease",
-  "LeaseRentSchedule",
-  "LeaseDocument",
-  "Invoice",
-  "InvoiceLine",
-  "Payment",
-  "PaymentAllocation",
-  "PaymentTransaction",
-  "DepositLedger",
-  "MoveOutInspection",
-  "UnitAddonCatalog",
-  "UnitAddon",
-  "UtilityReading",
-  "Inquiry",
-  "Notification",
-]);
+/**
+ * Recursively excludes soft-deleted rows from nested reads.
+ *
+ * Injecting `deletedAt: null` into the top-level `where` says nothing about
+ * relations, so `include: { invoices: true }` on a lease would still return
+ * soft-deleted invoices. That is not cosmetic: a refund soft-deletes its
+ * allocations, and an invoice recomputing its balance over a nested include
+ * would keep counting money that had been reversed.
+ *
+ * An explicit `where` from the caller wins, which is what lets an admin or a
+ * restore path look at deleted rows on purpose.
+ */
+function filterNestedSoftDeletes(model: string, node: unknown): void {
+  if (!node || typeof node !== 'object') return;
+
+  const relations = RELATION_MAP[model];
+  if (!relations) return;
+
+  for (const container of ['include', 'select'] as const) {
+    const branch = (node as Record<string, unknown>)[container];
+    if (!branch || typeof branch !== 'object') continue;
+
+    const fields = branch as Record<string, unknown>;
+
+    for (const [field, value] of Object.entries(fields)) {
+      const relation = relations[field];
+      if (!relation) continue;
+
+      // Only a list relation accepts a nested `where`; Prisma rejects one on a
+      // to-one include. A to-one still needs walking, though, so filters reach
+      // list relations nested underneath it.
+      if (relation.isList && SOFT_DELETABLE_MODELS.has(relation.target)) {
+        // `true` carries no args, so it becomes an object to hold the filter.
+        const args: Record<string, unknown> =
+          value === true || value == null
+            ? ((fields[field] = {}) as Record<string, unknown>)
+            : (value as Record<string, unknown>);
+        if (typeof args !== 'object') continue;
+
+        const where = (args.where ?? {}) as Record<string, unknown>;
+        // An explicit deletedAt from the caller wins, which is what lets a
+        // restore or audit path look at deleted rows deliberately.
+        if (!('deletedAt' in where)) {
+          args.where = { ...where, deletedAt: null };
+        }
+        filterNestedSoftDeletes(relation.target, args);
+        continue;
+      }
+
+      if (value && typeof value === 'object') {
+        filterNestedSoftDeletes(relation.target, value);
+      }
+    }
+  }
+}
 
 const READ_OPERATIONS = new Set([
   "findUnique",
@@ -187,7 +212,7 @@ export function orgScopeExtension() {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         async $allOperations({ model, operation, args, query }: any) {
           const kind = (SCOPE_CONFIG as Record<string, ScopeKind | undefined>)[model];
-          const softDeletable = SOFT_DELETABLE.has(model);
+          const softDeletable = SOFT_DELETABLE_MODELS.has(model);
           const isRead = READ_OPERATIONS.has(operation);
           const nextArgs: QueryArgs = { ...(args as QueryArgs) };
 
@@ -205,11 +230,15 @@ export function orgScopeExtension() {
           // Exclude soft-deleted rows from every read, so no service has to
           // remember a `deletedAt: null` filter. An explicit deletedAt filter
           // wins, which is what lets an admin restore or audit deleted rows.
-          if (isRead && softDeletable) {
-            const where = (nextArgs.where ?? {}) as Record<string, unknown>;
-            if (!("deletedAt" in where)) {
-              nextArgs.where = { ...where, deletedAt: null };
+          if (isRead) {
+            if (softDeletable) {
+              const where = (nextArgs.where ?? {}) as Record<string, unknown>;
+              if (!("deletedAt" in where)) {
+                nextArgs.where = { ...where, deletedAt: null };
+              }
             }
+            // Relations too, or a nested include returns deleted children.
+            filterNestedSoftDeletes(model, nextArgs);
           }
 
           if (!kind) {

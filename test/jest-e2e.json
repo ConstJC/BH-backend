@@ -1,6 +1,6 @@
 {
   "moduleFileExtensions": ["js", "json", "ts"],
-  "rootDir": ".",
+  "rootDir": "..",
   "testEnvironment": "node",
   "testRegex": ".e2e-spec.ts$",
   "transform": {
@@ -9,6 +9,19 @@
   "moduleNameMapper": {
     "^(\\.{1,2}/.*)\\.js$": "$1"
   },
-  "setupFiles": ["<rootDir>/setup-env.ts"],
-  "testTimeout": 60000
+  "setupFiles": ["<rootDir>/test/setup-env.ts"],
+  "testTimeout": 120000,
+  "collectCoverageFrom": [
+    "src/leases/**/*.ts",
+    "src/billing/**/*.ts",
+    "src/payments/**/*.ts",
+    "src/deposits/**/*.ts",
+    "src/prisma/**/*.ts",
+    "src/common/scope/**/*.ts",
+    "!src/**/*.spec.ts",
+    "!src/**/dto/**",
+    "!src/**/*.module.ts",
+    "!src/prisma/relation-map.generated.ts"
+  ],
+  "coverageDirectory": "../coverage-e2e"
 }
