@@ -77,7 +77,13 @@ export class InvoicesService {
               id: true,
               leaseNumber: true,
               tenant: { select: { id: true, firstName: true, lastName: true } },
-              unit: { select: { id: true, unitName: true } },
+              unit: {
+                select: {
+                  id: true,
+                  unitName: true,
+                  property: { select: { id: true, propertyName: true } },
+                },
+              },
               unitSlot: { select: { id: true, slotLabel: true } },
             },
           },
@@ -126,8 +132,16 @@ export class InvoicesService {
         },
         lease: {
           include: {
-            tenant: { select: { id: true, firstName: true, lastName: true, email: true } },
-            unit: { select: { id: true, unitName: true } },
+            tenant: {
+              select: { id: true, firstName: true, lastName: true, email: true },
+            },
+            unit: {
+              select: {
+                id: true,
+                unitName: true,
+                property: { select: { id: true, propertyName: true } },
+              },
+            },
             unitSlot: { select: { id: true, slotLabel: true } },
           },
         },
