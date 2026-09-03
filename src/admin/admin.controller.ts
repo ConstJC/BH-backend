@@ -10,6 +10,8 @@ import {
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
+import { OrgScopeGuard } from '../common/guards/org-scope.guard';
+import { SystemScope } from '../common/scope/system-scope.decorator';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
 import { UserRole, UserType } from '../generated/prisma/client';
@@ -27,9 +29,13 @@ import { UpdateSubscriptionPlanStatusDto } from './dto/update-subscription-plan-
 
 @ApiTags('Admin')
 @Controller('admin')
-@UseGuards(JwtAuthGuard, RolesGuard, UserTypeGuard)
+@UseGuards(JwtAuthGuard, RolesGuard, UserTypeGuard, OrgScopeGuard)
 @Roles(UserRole.ADMIN)
 @UserTypes(UserType.SYSTEM_ADMIN)
+// The platform admin reads across every organization by definition. Both
+// layers are verified independently above (role ADMIN *and* userType
+// SYSTEM_ADMIN), which is what earns the unscoped access.
+@SystemScope('platform administration spans every organization')
 @ApiBearerAuth('JWT-auth')
 export class AdminController {
   constructor(private readonly adminService: AdminService) {}

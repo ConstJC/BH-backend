@@ -21,6 +21,8 @@ import {
 import { UsersService } from './users.service';
 import { UpdateUserDto, UpdateUserRoleDto } from './dto/update-user.dto';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
+import { OrgScopeGuard } from '../common/guards/org-scope.guard';
+import { SystemScope } from '../common/scope/system-scope.decorator';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
 import { GetUser } from '../common/decorators/get-user.decorator';
@@ -46,7 +48,11 @@ const USER_RESPONSE_SCHEMA = {
 
 @ApiTags('Users')
 @Controller('users')
-@UseGuards(JwtAuthGuard, RolesGuard)
+@UseGuards(JwtAuthGuard, RolesGuard, OrgScopeGuard)
+// No :pgId here: these routes are either platform-admin listings or resolve
+// the caller's own record. Per-route @Roles above still gates who may call
+// which.
+@SystemScope('user administration and self-service are not org-scoped')
 @ApiBearerAuth('JWT-auth')
 export class UsersController {
   constructor(private readonly usersService: UsersService) {}

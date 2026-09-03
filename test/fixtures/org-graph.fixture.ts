@@ -1,5 +1,13 @@
+import * as bcrypt from 'bcrypt';
 import { PrismaService } from '../../src/prisma/prisma.service';
 import { runAsSystem } from '../../src/common/scope/org-scope.context';
+
+/**
+ * A real bcrypt hash, so a fixture user can actually log in. The authenticated
+ * sweep needs a live token: probing routes unauthenticated only ever reaches
+ * the guard, which is how five 500s in /admin/* went unnoticed.
+ */
+export const FIXTURE_PASSWORD = 'FixturePassw0rd!';
 
 /**
  * Builds one organization's full domain graph — a row in every scoped table.
@@ -12,6 +20,12 @@ import { runAsSystem } from '../../src/common/scope/org-scope.context';
 export type OrgGraph = {
   slug: string;
   userId: string;
+  /** The owner's login, for tests that need a real token. */
+  ownerEmail: string;
+  adminUserId: string;
+  adminEmail: string;
+  tenantUserId: string;
+  tenantEmail: string;
   propertyGroupId: string;
   planId: string;
   subscriptionId: string;
@@ -95,12 +109,41 @@ export async function createOrgGraph(
 ): Promise<OrgGraph> {
   const slug = `${name}-${runId()}`;
   return runAsSystem(`test fixture: building org graph "${slug}"`, async () => {
+    const passwordHash = await bcrypt.hash(FIXTURE_PASSWORD, 10);
+
     const user = await prisma.user.create({
       data: {
         email: `owner-${slug}@example.test`,
-        password: 'not-a-real-hash',
+        password: passwordHash,
         firstName: 'Owner',
         lastName: slug.toUpperCase(),
+        userType: 'LANDLORD',
+        isEmailVerified: true,
+      },
+    });
+
+    // A platform admin and a portal tenant, so a sweep can exercise every
+    // audience's routes with a real token rather than only the landlord's.
+    const adminUser = await prisma.user.create({
+      data: {
+        email: `admin-${slug}@example.test`,
+        password: passwordHash,
+        firstName: 'Platform',
+        lastName: 'Admin',
+        role: 'ADMIN',
+        userType: 'SYSTEM_ADMIN',
+        isEmailVerified: true,
+      },
+    });
+
+    const tenantUser = await prisma.user.create({
+      data: {
+        email: `portal-${slug}@example.test`,
+        password: passwordHash,
+        firstName: 'Portal',
+        lastName: 'Tenant',
+        userType: 'TENANT',
+        isEmailVerified: true,
       },
     });
 
@@ -208,6 +251,7 @@ export async function createOrgGraph(
         phone: `0917${slug.padEnd(7, '0').slice(0, 7)}`,
         email: `tenant-${slug}@example.test`,
         internalNotes: 'Never serialize this to a tenant-facing endpoint.',
+        userId: tenantUser.id,
       },
     });
 
@@ -431,6 +475,11 @@ export async function createOrgGraph(
     return {
       slug,
       userId: user.id,
+      ownerEmail: user.email,
+      adminUserId: adminUser.id,
+      adminEmail: adminUser.email,
+      tenantUserId: tenantUser.id,
+      tenantEmail: tenantUser.email,
       propertyGroupId: pgId,
       planId: plan.id,
       subscriptionId: subscription.id,
@@ -472,6 +521,6 @@ export async function destroyOrgGraph(prisma: PrismaService, graph: OrgGraph) {
     await prisma.$executeRaw`DELETE FROM notifications WHERE "propertyGroupId" = ${graph.propertyGroupId}`;
     await prisma.$executeRaw`DELETE FROM property_groups WHERE id = ${graph.propertyGroupId}`;
     await prisma.$executeRaw`DELETE FROM subscription_plans WHERE id = ${graph.planId}`;
-    await prisma.$executeRaw`DELETE FROM users WHERE id = ${graph.userId}`;
+    await prisma.$executeRaw`DELETE FROM users WHERE id IN (${graph.userId}, ${graph.adminUserId}, ${graph.tenantUserId})`;
   });
 }

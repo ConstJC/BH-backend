@@ -1,6 +1,7 @@
 import { Controller, Get, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
+import { OrgScopeGuard } from '../common/guards/org-scope.guard';
 import { UserTypeGuard } from '../auth/guards/user-type.guard';
 import { UserTypes } from '../auth/decorators/user-type.decorator';
 import { UserType } from '../generated/prisma/client';
@@ -23,7 +24,10 @@ import { MeService } from './me.service';
 @ApiTags('Tenant Portal')
 @ApiBearerAuth()
 @Controller('me')
-@UseGuards(JwtAuthGuard, UserTypeGuard)
+@UseGuards(JwtAuthGuard, UserTypeGuard, OrgScopeGuard)
+// The guard is what reads @SystemScope; without it the decorator is inert.
+// MeService then narrows to the caller's own organization with runInOrgScope,
+// so the ambient system scope is only ever the starting point.
 @SystemScope('a portal route resolves its own tenant, not a :pgId from the path')
 export class MeController {
   constructor(private readonly me: MeService) {}

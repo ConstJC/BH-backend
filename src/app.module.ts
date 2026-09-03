@@ -10,7 +10,6 @@ import { AuthModule } from './auth/auth.module';
 import { UsersModule } from './users/users.module';
 import { MailModule } from './mail/mail.module';
 import { AccessControlModule } from './access-control/access-control.module';
-import { AdminSettingsModule } from './admin-settings/admin-settings.module';
 import { PropertyGroupsModule } from './property-groups/property-groups.module';
 import { PropertiesModule } from './properties/properties.module';
 import { TenantsModule } from './tenants/tenants.module';
@@ -39,11 +38,14 @@ import configuration from './config/configuration';
     AuthModule,
     UsersModule,
     MailModule,
-    // AccessControlModule and AdminSettingsModule existed but were never
-    // imported, so every route they declare was unregistered — the admin
-    // settings API returned 404 while a UI was shipped against it.
+    // AccessControlModule was built but never imported, so the entitlement
+    // catalog it serves was unreachable.
     AccessControlModule,
-    AdminSettingsModule,
+    // AdminSettingsModule is deliberately NOT imported. All fifteen of its
+    // service methods throw NotImplementedException, and Gate 1 forbids
+    // registering a route that does — a 501 is worse than an absent route,
+    // because it looks implemented. Phase 2 owns "delete or build the 16
+    // unimplemented admin-settings routes"; the files stay as scaffolding.
     PropertyGroupsModule,
     PropertiesModule,
     TenantsModule,
