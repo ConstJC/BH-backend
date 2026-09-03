@@ -18,6 +18,7 @@ import { LeasesModule } from './leases/leases.module';
 import { BillingModule } from './billing/billing.module';
 import { DepositsModule } from './deposits/deposits.module';
 import { PaymentsModule } from './payments/payments.module';
+import { MeModule } from './me/me.module';
 import { AdminModule } from './admin/admin.module';
 import configuration from './config/configuration';
 
@@ -50,6 +51,9 @@ import configuration from './config/configuration';
     BillingModule,
     DepositsModule,
     PaymentsModule,
+    // The tenant portal API. v2.1 sent tenants to a route that was never
+    // built; /me is what makes /portal a real post-login destination.
+    MeModule,
     AdminModule,
   ],
   controllers: [AppController],

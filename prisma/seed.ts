@@ -849,7 +849,7 @@ async function main() {
                     { propertyGroupId: pg1.id, lineType: 'ADDON_METERED', description: 'Electricity 142 kWh @ ₱11.50', quantity: 142, unitRate: 11.5, amount: 1633, sourceType: 'utility_reading', sourceId: readingAugElectric.id },
                     { propertyGroupId: pg1.id, lineType: 'ADDON_METERED', description: 'Water 7 m³ @ ₱42.00', quantity: 7, unitRate: 42, amount: 294, sourceType: 'utility_reading', sourceId: readingAugWater.id },
                     { propertyGroupId: pg1.id, lineType: 'ADDON_FLAT', description: 'WiFi — August 2026', quantity: 1, unitRate: 500, amount: 500, sourceType: 'unit_addon' },
-                    { propertyGroupId: pg1.id, lineType: 'LATE_FEE', description: 'Late fee — 2% of overdue balance', quantity: 1, unitRate: 200, amount: 200, sourceType: 'lease' },
+                    { propertyGroupId: pg1.id, lineType: 'LATE_FEE', description: 'Late fee — 2% of overdue balance', quantity: 1, unitRate: 200, amount: 200, sourceType: 'lease_late_fee' },
                 ],
             },
         },
