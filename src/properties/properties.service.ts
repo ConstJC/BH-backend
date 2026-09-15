@@ -1,6 +1,7 @@
 import {
   Injectable,
   ForbiddenException,
+  BadRequestException,
   ConflictException,
   NotFoundException,
 } from '@nestjs/common';
@@ -8,9 +9,10 @@ import { ConfigService } from '@nestjs/config';
 import { unlink } from 'fs/promises';
 import { join } from 'path';
 import { PrismaService } from '../prisma/prisma.service';
-import { AuditAction } from '../generated/prisma/client';
+import { AuditAction, LeaseStatus } from '../generated/prisma/client';
 import { createAuditTrail } from '../common/helpers/audit.helper';
 import { checkSubscriptionLimit } from '../common/helpers/subscription-limit.helper';
+import { syncUnitStatus } from '../billing/billing-run.service';
 import { CreatePropertyDto } from './dto/create-property.dto';
 import { UpdatePropertyDto } from './dto/update-property.dto';
 import { CreateUnitDto } from './dto/create-unit.dto';
@@ -456,28 +458,54 @@ export class PropertiesService {
     if (!unit) {
       throw new NotFoundException('Unit not found');
     }
+    // OCCUPIED, RESERVED and PARTIALLY_OCCUPIED follow from live leases (and,
+    // for SLOTTED units, bed occupancy) — only taking a unit out of service,
+    // or clearing that back to AVAILABLE, is a manual decision.
+    if (
+      dto.status &&
+      dto.status !== 'AVAILABLE' &&
+      dto.status !== 'MAINTENANCE' &&
+      dto.status !== 'NOT_AVAILABLE'
+    ) {
+      throw new BadRequestException(
+        'Only AVAILABLE, MAINTENANCE and NOT_AVAILABLE can be set directly. ' +
+          'OCCUPIED, RESERVED and PARTIALLY_OCCUPIED follow from the unit’s leases.',
+      );
+    }
     if (dto.status === 'MAINTENANCE' || dto.status === 'NOT_AVAILABLE') {
-      const activeLease = await this.prisma.lease.findFirst({
-        where: { unitId, status: 'ACTIVE', deletedAt: null },
+      const liveLease = await this.prisma.lease.findFirst({
+        where: {
+          unitId,
+          status: { in: [LeaseStatus.PENDING_MOVE_IN, LeaseStatus.ACTIVE] },
+          deletedAt: null,
+        },
       });
-      if (activeLease) {
+      if (liveLease) {
         throw new ConflictException(
-          'Cannot set unit to MAINTENANCE/NOT_AVAILABLE while it has an ACTIVE lease',
+          'Cannot set unit to MAINTENANCE/NOT_AVAILABLE while it has a ' +
+            'pending-move-in or active lease',
         );
       }
     }
     const oldValues = { ...unit };
-    const updated = await this.prisma.unit.update({
-      where: { id: unitId },
-      data: {
-        ...(dto.unitType != null && { unitType: dto.unitType }),
-        ...(dto.unitName != null && { unitName: dto.unitName }),
-        ...(dto.monthlyRent != null && { monthlyRent: dto.monthlyRent }),
-        ...(dto.floorNumber != null && { floorNumber: dto.floorNumber }),
-        ...(dto.maxOccupants != null && { maxOccupants: dto.maxOccupants }),
-        ...(dto.status != null && { status: dto.status }),
-        ...(dto.metadata != null && { metadata: dto.metadata as any }),
-      },
+    const updated = await this.prisma.$transaction(async (tx) => {
+      await tx.unit.update({
+        where: { id: unitId },
+        data: {
+          ...(dto.unitType != null && { unitType: dto.unitType }),
+          ...(dto.unitName != null && { unitName: dto.unitName }),
+          ...(dto.monthlyRent != null && { monthlyRent: dto.monthlyRent }),
+          ...(dto.floorNumber != null && { floorNumber: dto.floorNumber }),
+          ...(dto.maxOccupants != null && { maxOccupants: dto.maxOccupants }),
+          ...(dto.status != null && { status: dto.status }),
+          ...(dto.metadata != null && { metadata: dto.metadata as any }),
+        },
+      });
+      // A hand-set AVAILABLE only ever means "clear the override" — the true
+      // state still comes from live leases (and slots), so re-derive it now
+      // rather than trusting the literal value the caller sent.
+      await syncUnitStatus(tx, unitId);
+      return tx.unit.findUniqueOrThrow({ where: { id: unitId } });
     });
     await createAuditTrail(this.prisma, {
       userId,

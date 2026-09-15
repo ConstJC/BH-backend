@@ -267,15 +267,21 @@ export class PropertiesController {
   }
 
   @Patch('property-groups/:pgId/units/:unitId')
-  @UseGuards(PlanAccessGuard)
+  @UseGuards(PlanAccessGuard, OrgRoleGuard)
+  @OrgRoles('ADMIN', 'OWNER')
   @RequireMenu(MENU_CODES.LANDLORD_PROPERTIES)
   @RequirePermission(PERMISSION_CODES.UNIT_UPDATE)
-  @ApiOperation({ summary: 'Update a unit' })
+  @ApiOperation({ summary: 'Update a unit (ADMIN/OWNER only)' })
   @ApiResponse({ status: 200, description: 'Updated' })
   @ApiResponse({ status: 403, description: 'Forbidden' })
   @ApiResponse({
+    status: 400,
+    description: 'status must be AVAILABLE, MAINTENANCE or NOT_AVAILABLE',
+  })
+  @ApiResponse({
     status: 409,
-    description: 'Cannot set MAINTENANCE with ACTIVE lease',
+    description:
+      'Cannot set MAINTENANCE/NOT_AVAILABLE with a pending-move-in or active lease',
   })
   async updateUnit(
     @Param('unitId') unitId: string,
@@ -313,8 +319,13 @@ export class PropertiesController {
   @UseGuards(PlanAccessGuard)
   @RequireMenu(MENU_CODES.LANDLORD_PROPERTIES)
   @RequirePermission(PERMISSION_CODES.UNIT_VIEW)
-  @ApiOperation({ summary: 'Bed slots with occupancy and the current tenant per slot' })
-  @ApiResponse({ status: 200, description: 'Slots with current lease per slot' })
+  @ApiOperation({
+    summary: 'Bed slots with occupancy and the current tenant per slot',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Slots with current lease per slot',
+  })
   async findSlots(@Param('unitId') unitId: string) {
     return this.unitSlotsService.findAll(unitId);
   }
