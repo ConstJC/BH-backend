@@ -44,6 +44,61 @@ describe('unit status editing (access + lease dependency)', () => {
   const inOrg = <T>(fn: () => Promise<T>) =>
     runInOrgScope(org.propertyGroupId, fn);
 
+  const createUnit = async (unitName: string) =>
+    runAsSystem('test: fresh unit', async () => {
+      const property = await prisma.property.findFirstOrThrow({
+        where: { propertyGroupId: org.propertyGroupId },
+      });
+      return prisma.unit.create({
+        data: {
+          propertyId: property.id,
+          propertyGroupId: org.propertyGroupId,
+          unitType: 'ENTIRE_UNIT',
+          unitName,
+          monthlyRent: 8000,
+          occupancyMode: 'WHOLE',
+          capacity: 1,
+        },
+      });
+    });
+
+  let leaseSeq = 0;
+  const createLeaseOnUnit = async (
+    unitId: string,
+    status: 'PENDING_MOVE_IN' | 'ACTIVE',
+  ) =>
+    runAsSystem('test: lease on unit', async () => {
+      leaseSeq += 1;
+      const property = await prisma.property.findFirstOrThrow({
+        where: { propertyGroupId: org.propertyGroupId },
+      });
+      const tenant = await prisma.tenant.create({
+        data: {
+          propertyGroupId: org.propertyGroupId,
+          firstName: 'Case',
+          lastName: `Tenant${leaseSeq}`,
+          phone: `0917${String(leaseSeq).padStart(7, '0')}`,
+          email: `case-${leaseSeq}-${org.slug}@example.test`,
+        },
+      });
+      return prisma.lease.create({
+        data: {
+          propertyGroupId: org.propertyGroupId,
+          propertyId: property.id,
+          tenantId: tenant.id,
+          unitId,
+          leaseNumber: `LSE-${org.slug}-${leaseSeq}`,
+          status,
+          leaseType: 'MONTHLY',
+          startDate: new Date('2026-11-01T00:00:00.000Z'),
+          endDate: new Date('2027-10-31T00:00:00.000Z'),
+          moveInDate: new Date('2026-11-15T00:00:00.000Z'),
+          rentAmount: 9000,
+          securityDeposit: 9000,
+        },
+      });
+    });
+
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({
       imports: [AppModule],
@@ -185,51 +240,8 @@ describe('unit status editing (access + lease dependency)', () => {
     });
 
     it('rejects MAINTENANCE while the unit has a PENDING_MOVE_IN lease (the fixed gap)', async () => {
-      const unit = await runAsSystem(
-        'test: unit with a pending-move-in lease',
-        async () => {
-          const property = await prisma.property.findFirstOrThrow({
-            where: { propertyGroupId: org.propertyGroupId },
-          });
-          const createdUnit = await prisma.unit.create({
-            data: {
-              propertyId: property.id,
-              propertyGroupId: org.propertyGroupId,
-              unitType: 'ENTIRE_UNIT',
-              unitName: 'Pending-move-in test unit',
-              monthlyRent: 9000,
-              occupancyMode: 'WHOLE',
-              capacity: 1,
-            },
-          });
-          const tenant = await prisma.tenant.create({
-            data: {
-              propertyGroupId: org.propertyGroupId,
-              firstName: 'Pending',
-              lastName: 'MoveIn',
-              phone: '09170000111',
-              email: `pending-${org.slug}@example.test`,
-            },
-          });
-          await prisma.lease.create({
-            data: {
-              propertyGroupId: org.propertyGroupId,
-              propertyId: property.id,
-              tenantId: tenant.id,
-              unitId: createdUnit.id,
-              leaseNumber: `LSE-${org.slug}-PMI`,
-              status: 'PENDING_MOVE_IN',
-              leaseType: 'MONTHLY',
-              startDate: new Date('2026-11-01T00:00:00.000Z'),
-              endDate: new Date('2027-10-31T00:00:00.000Z'),
-              moveInDate: new Date('2026-11-15T00:00:00.000Z'),
-              rentAmount: 9000,
-              securityDeposit: 9000,
-            },
-          });
-          return createdUnit;
-        },
-      );
+      const unit = await createUnit('Pending-move-in test unit');
+      await createLeaseOnUnit(unit.id, 'PENDING_MOVE_IN');
 
       await expect(
         inOrg(() =>
@@ -241,22 +253,7 @@ describe('unit status editing (access + lease dependency)', () => {
     });
 
     it('allows MAINTENANCE when the unit has no live lease', async () => {
-      const unit = await runAsSystem('test: free unit', async () => {
-        const property = await prisma.property.findFirstOrThrow({
-          where: { propertyGroupId: org.propertyGroupId },
-        });
-        return prisma.unit.create({
-          data: {
-            propertyId: property.id,
-            propertyGroupId: org.propertyGroupId,
-            unitType: 'ENTIRE_UNIT',
-            unitName: 'Free unit for maintenance test',
-            monthlyRent: 8000,
-            occupancyMode: 'WHOLE',
-            capacity: 1,
-          },
-        });
-      });
+      const unit = await createUnit('Free unit for maintenance test');
 
       const updated = await inOrg(() =>
         properties.updateUnit(unit.id, org.userId, {
@@ -275,6 +272,37 @@ describe('unit status editing (access + lease dependency)', () => {
         } as never),
       );
       expect(updated.status).toBe('OCCUPIED');
+    });
+  });
+
+  describe('deleteUnit lease dependency', () => {
+    it('rejects delete while the unit has an ACTIVE lease', async () => {
+      const unit = await createUnit('Delete test unit (active lease)');
+      await createLeaseOnUnit(unit.id, 'ACTIVE');
+
+      await expect(
+        inOrg(() => properties.deleteUnit(unit.id, org.userId)),
+      ).rejects.toThrow(ConflictException);
+    });
+
+    it('rejects delete while the unit has a PENDING_MOVE_IN lease (the fixed gap)', async () => {
+      const unit = await createUnit('Delete test unit (pending-move-in lease)');
+      await createLeaseOnUnit(unit.id, 'PENDING_MOVE_IN');
+
+      await expect(
+        inOrg(() => properties.deleteUnit(unit.id, org.userId)),
+      ).rejects.toThrow(ConflictException);
+    });
+
+    it('allows delete when the unit has no live lease', async () => {
+      const unit = await createUnit('Delete test unit (no lease)');
+
+      await inOrg(() => properties.deleteUnit(unit.id, org.userId));
+
+      const deleted = await runAsSystem('test: confirm soft delete', () =>
+        prisma.unit.findUnique({ where: { id: unit.id } }),
+      );
+      expect(deleted?.deletedAt).not.toBeNull();
     });
   });
 });

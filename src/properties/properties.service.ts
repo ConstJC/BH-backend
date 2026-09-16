@@ -528,11 +528,17 @@ export class PropertiesService {
     if (unit.status === 'OCCUPIED') {
       throw new ConflictException('Cannot delete OCCUPIED unit');
     }
-    const activeLease = await this.prisma.lease.findFirst({
-      where: { unitId, status: 'ACTIVE', deletedAt: null },
+    const liveLease = await this.prisma.lease.findFirst({
+      where: {
+        unitId,
+        status: { in: [LeaseStatus.PENDING_MOVE_IN, LeaseStatus.ACTIVE] },
+        deletedAt: null,
+      },
     });
-    if (activeLease) {
-      throw new ConflictException('Cannot delete unit with ACTIVE lease');
+    if (liveLease) {
+      throw new ConflictException(
+        'Cannot delete unit with a pending-move-in or active lease',
+      );
     }
     await this.prisma.unit.update({
       where: { id: unitId },

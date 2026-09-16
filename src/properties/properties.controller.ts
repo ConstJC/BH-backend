@@ -302,7 +302,7 @@ export class PropertiesController {
   @ApiResponse({ status: 403, description: 'Forbidden' })
   @ApiResponse({
     status: 409,
-    description: 'Unit OCCUPIED or has ACTIVE lease',
+    description: 'Unit OCCUPIED, or has a pending-move-in or active lease',
   })
   async deleteUnit(
     @Param('unitId') unitId: string,
