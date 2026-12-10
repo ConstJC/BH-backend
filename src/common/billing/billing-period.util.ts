@@ -32,6 +32,12 @@ export function startOfDay(date: Date): Date {
   return utcDate(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate());
 }
 
+/**
+ * The organization's default timezone, when a call site has no property group
+ * to read one from. Matches property_groups.timezone's own default.
+ */
+export const DEFAULT_TIME_ZONE = 'Asia/Manila';
+
 export function daysInMonth(year: number, monthIndex: number): number {
   return new Date(Date.UTC(year, monthIndex + 1, 0)).getUTCDate();
 }
@@ -54,6 +60,11 @@ export function isOnOrBefore(a: Date, b: Date): boolean {
   return startOfDay(a).getTime() <= startOfDay(b).getTime();
 }
 
+/** Strictly before, by calendar date. */
+export function isBefore(a: Date, b: Date): boolean {
+  return startOfDay(a).getTime() < startOfDay(b).getTime();
+}
+
 export function isOnOrAfter(a: Date, b: Date): boolean {
   return startOfDay(a).getTime() >= startOfDay(b).getTime();
 }
@@ -69,7 +80,10 @@ export function resolveBillingDay(
   monthIndex: number,
   billingDay: number,
 ): Date {
-  const clamped = Math.min(Math.max(billingDay, 1), daysInMonth(year, monthIndex));
+  const clamped = Math.min(
+    Math.max(billingDay, 1),
+    daysInMonth(year, monthIndex),
+  );
   return utcDate(year, monthIndex, clamped);
 }
 
@@ -79,7 +93,10 @@ export function resolveBillingDay(
  * A cycle runs from one billing anchor to the day before the next, so a lease
  * billed on the 15th has periods 15 Jan – 14 Feb, 15 Feb – 14 Mar, and so on.
  */
-export function periodContaining(onDate: Date, billingDay: number): BillingPeriod {
+export function periodContaining(
+  onDate: Date,
+  billingDay: number,
+): BillingPeriod {
   const date = startOfDay(onDate);
   const anchorThisMonth = resolveBillingDay(
     date.getUTCFullYear(),
@@ -89,9 +106,16 @@ export function periodContaining(onDate: Date, billingDay: number): BillingPerio
 
   const periodStart = isOnOrAfter(date, anchorThisMonth)
     ? anchorThisMonth
-    : resolveBillingDay(date.getUTCFullYear(), date.getUTCMonth() - 1, billingDay);
+    : resolveBillingDay(
+        date.getUTCFullYear(),
+        date.getUTCMonth() - 1,
+        billingDay,
+      );
 
-  return { periodStart, periodEnd: addDays(nextPeriodStart(periodStart, billingDay), -1) };
+  return {
+    periodStart,
+    periodEnd: addDays(nextPeriodStart(periodStart, billingDay), -1),
+  };
 }
 
 /** The next cycle's anchor after `periodStart`. */
@@ -127,7 +151,10 @@ export function nextPeriod(
  * Keeping periods anchored on billingDay is also what makes
  * UNIQUE(leaseId, periodStart) a reliable idempotency guard for the worker.
  */
-export function firstPeriod(moveInDate: Date, billingDay: number): BillingPeriod {
+export function firstPeriod(
+  moveInDate: Date,
+  billingDay: number,
+): BillingPeriod {
   return periodContaining(moveInDate, billingDay);
 }
 
@@ -145,7 +172,10 @@ export function periodsThrough(
   const periods: BillingPeriod[] = [];
   let period = firstPeriod(moveInDate, billingDay);
 
-  while (isOnOrBefore(period.periodStart, throughDate) && periods.length < maxPeriods) {
+  while (
+    isOnOrBefore(period.periodStart, throughDate) &&
+    periods.length < maxPeriods
+  ) {
     periods.push(period);
     period = nextPeriod(period, billingDay);
   }
@@ -193,7 +223,10 @@ export function cutoffDateFor(
  * Every billing decision must be made against the organization's local date.
  * `en-CA` formats as YYYY-MM-DD, which parses back as a UTC calendar date.
  */
-export function todayInTimezone(timezone: string, now: Date = new Date()): Date {
+export function todayInTimezone(
+  timezone: string = DEFAULT_TIME_ZONE,
+  now: Date = new Date(),
+): Date {
   const formatted = new Intl.DateTimeFormat('en-CA', {
     timeZone: timezone,
     year: 'numeric',

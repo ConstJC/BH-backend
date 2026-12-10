@@ -121,7 +121,13 @@ export class BillingRunService {
         status: LeaseStatus.PENDING_MOVE_IN,
         moveInDate: { lte: today },
       },
-      select: { id: true, moveInDate: true, rentAmount: true, unitSlotId: true, unitId: true },
+      select: {
+        id: true,
+        moveInDate: true,
+        rentAmount: true,
+        unitSlotId: true,
+        unitId: true,
+      },
     });
 
     for (const lease of toActivate) {
@@ -163,7 +169,13 @@ export class BillingRunService {
         status: LeaseStatus.ACTIVE,
         endDate: { not: null, lt: today },
       },
-      select: { id: true, endDate: true, moveOutDate: true, unitSlotId: true, unitId: true },
+      select: {
+        id: true,
+        endDate: true,
+        moveOutDate: true,
+        unitSlotId: true,
+        unitId: true,
+      },
     });
 
     for (const lease of toExpire) {
@@ -453,7 +465,8 @@ export async function syncUnitStatus(
     const active = await tx.lease.count({
       where: { unitId, status: LeaseStatus.ACTIVE },
     });
-    const status = active > 0 ? 'OCCUPIED' : live > 0 ? 'RESERVED' : 'AVAILABLE';
+    const status =
+      active > 0 ? 'OCCUPIED' : live > 0 ? 'RESERVED' : 'AVAILABLE';
     if (status !== unit.status) {
       await tx.unit.update({ where: { id: unitId }, data: { status } });
     }

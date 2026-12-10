@@ -117,6 +117,10 @@ describe('authenticated endpoint sweep', () => {
     '/api/admin/subscription-plans',
     '/api/admin/access/menus',
     '/api/admin/access/permissions',
+    '/api/admin/settings/menus',
+    '/api/admin/settings/menus?includeArchived=true&scope=SYSTEM_ADMIN&search=dash',
+    '/api/admin/settings/roles',
+    '/api/admin/settings/roles?includeArchived=true',
     '/api/admin/audit',
     '/api/admin/audit?page=1&limit=10',
   ];
@@ -183,6 +187,8 @@ describe('authenticated endpoint sweep', () => {
       ['/api/admin/property-groups', 'admin'],
       ['/api/admin/subscriptions', 'admin'],
       ['/api/admin/audit', 'admin'],
+      ['/api/admin/settings/menus', 'admin'],
+      ['/api/admin/settings/roles', 'admin'],
       ['/api/me', 'tenant'],
       ['/api/me/invoices', 'tenant'],
     ];
@@ -222,11 +228,17 @@ describe('authenticated endpoint sweep', () => {
   it('serializes money as numbers, not Decimal internals', async () => {
     // JSON.stringify on a Prisma Decimal emits {"s":1,"e":3,"d":[3500]}.
     const res = await request(app.getHttpServer())
-      .get(`/api/property-groups/${org.propertyGroupId}/invoices/${org.invoiceId}`)
+      .get(
+        `/api/property-groups/${org.propertyGroupId}/invoices/${org.invoiceId}`,
+      )
       .set('Authorization', `Bearer ${tokens.owner}`)
       .expect(200);
     expect(typeof res.body.data.total).toBe('number');
     expect(typeof res.body.data.balance).toBe('number');
-    expect(res.body.data.lines.every((l: { amount: unknown }) => typeof l.amount === 'number')).toBe(true);
+    expect(
+      res.body.data.lines.every(
+        (l: { amount: unknown }) => typeof l.amount === 'number',
+      ),
+    ).toBe(true);
   });
 });

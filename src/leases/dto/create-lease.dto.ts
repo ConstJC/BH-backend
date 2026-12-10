@@ -44,7 +44,8 @@ export class CreateLeaseDto {
 
   @ApiPropertyOptional({
     example: '2027-09-30',
-    description: 'Drives the EXPIRED transition. Without it a lease never ends.',
+    description:
+      'Drives the EXPIRED transition. Without it a lease never ends.',
   })
   @IsOptional()
   @IsDateString()
@@ -70,7 +71,8 @@ export class CreateLeaseDto {
   billingDay?: number;
 
   @ApiPropertyOptional({
-    description: 'Days after the cycle opens before a DRAFT invoice auto-issues.',
+    description:
+      'Days after the cycle opens before a DRAFT invoice auto-issues.',
   })
   @IsOptional()
   @IsInt()
@@ -123,7 +125,9 @@ export class CreateLeaseDto {
   @IsEnum(LateFeeType)
   lateFeeType?: LateFeeType;
 
-  @ApiPropertyOptional({ description: 'A flat amount, or a percentage of the overdue balance.' })
+  @ApiPropertyOptional({
+    description: 'A flat amount, or a percentage of the overdue balance.',
+  })
   @IsOptional()
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)

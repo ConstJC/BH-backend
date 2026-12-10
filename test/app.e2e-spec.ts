@@ -75,6 +75,9 @@ describe('AppController (e2e)', () => {
       ['get', '/me'],
       ['get', '/me/invoices'],
       ['get', '/admin/users'],
+      // Settings > Roles / Menus: implemented, so registered and guarded.
+      ['get', '/admin/settings/roles'],
+      ['get', '/admin/settings/menus'],
     ] as const;
 
     it.each(guardedRoutes)(
@@ -85,19 +88,6 @@ describe('AppController (e2e)', () => {
         expect(res.status).toBe(401);
       },
     );
-
-    /**
-     * AdminSettingsModule is deliberately not registered: every one of its
-     * fifteen service methods throws NotImplementedException, and Gate 1
-     * forbids registering a route that does. A 404 is more honest than a 501,
-     * which looks implemented. Phase 2 owns building them.
-     */
-    it.each([
-      '/admin/settings/roles',
-      '/admin/settings/menus',
-    ])('%s is not registered while it is a stub', async (path) => {
-      await request(app.getHttpServer()).get(path).expect(404);
-    });
 
     it('returns 404 for a route that genuinely does not exist', async () => {
       // Proves the assertion above is meaningful rather than vacuous.

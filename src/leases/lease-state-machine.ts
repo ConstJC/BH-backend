@@ -27,6 +27,15 @@ type TransitionSpec = {
   to: LeaseStatus;
   /** How the transition is triggered, for the error message and the docs. */
   via: string;
+  /**
+   * Who can drive it.
+   *
+   * `expire` is the reason this field exists: it is a legal transition out of
+   * ACTIVE, but only the worker performs it when endDate passes — there is no
+   * endpoint. A UI that renders a button per available transition would offer
+   * a control that 404s, so callers filter on this rather than on the list.
+   */
+  actor: 'operator' | 'worker';
   description: string;
 };
 
@@ -35,6 +44,7 @@ export const LEASE_TRANSITIONS: Record<LeaseTransition, TransitionSpec> = {
     from: [LeaseStatus.DRAFT],
     to: LeaseStatus.PENDING_MOVE_IN,
     via: 'POST /leases/:id/commit',
+    actor: 'operator',
     description:
       'Agreed and signed. Reserves the slot (or unit) inside the transaction and ' +
       'issues the deposit and advance invoice. No rent accrues yet — this is what ' +
@@ -44,6 +54,7 @@ export const LEASE_TRANSITIONS: Record<LeaseTransition, TransitionSpec> = {
     from: [LeaseStatus.PENDING_MOVE_IN],
     to: LeaseStatus.ACTIVE,
     via: 'POST /leases/:id/activate, or the worker on moveInDate',
+    actor: 'operator',
     description:
       'Tenant in occupancy. Slot becomes OCCUPIED, the rent schedule is seeded, ' +
       'and the first invoice is prorated from the move-in day.',
@@ -52,6 +63,7 @@ export const LEASE_TRANSITIONS: Record<LeaseTransition, TransitionSpec> = {
     from: [LeaseStatus.ACTIVE],
     to: LeaseStatus.EXPIRED,
     via: 'the worker when endDate has passed',
+    actor: 'worker',
     description:
       'The term ran out with no renewal. Rent billing stops, the slot frees at ' +
       'moveOutDate, and a deposit settlement task opens. This state was ' +
@@ -61,6 +73,7 @@ export const LEASE_TRANSITIONS: Record<LeaseTransition, TransitionSpec> = {
     from: [LeaseStatus.ACTIVE],
     to: LeaseStatus.TERMINATED,
     via: 'POST /leases/:id/terminate',
+    actor: 'operator',
     description:
       'Ended early. Carries a terminationReason and effective date, prorates the ' +
       'final period, and may add a TERMINATION_FEE line. Distinguishing this from ' +
@@ -70,6 +83,7 @@ export const LEASE_TRANSITIONS: Record<LeaseTransition, TransitionSpec> = {
     from: [LeaseStatus.DRAFT, LeaseStatus.PENDING_MOVE_IN],
     to: LeaseStatus.CANCELLED,
     via: 'POST /leases/:id/cancel',
+    actor: 'operator',
     description:
       'Abandoned before move-in. Releases the slot and voids any issued deposit ' +
       'or advance invoice, or refunds it through the deposit ledger if already paid.',
@@ -78,6 +92,7 @@ export const LEASE_TRANSITIONS: Record<LeaseTransition, TransitionSpec> = {
     from: [LeaseStatus.EXPIRED, LeaseStatus.TERMINATED],
     to: LeaseStatus.CLOSED,
     via: 'POST /leases/:id/close',
+    actor: 'operator',
     description:
       'Accounting closed. Requires the deposit ledger balance to be zero — ' +
       'refunded, forfeited, applied or carried forward. Rejects with 422 if it ' +
@@ -152,5 +167,17 @@ export function assertTransition(
 export function availableTransitions(from: LeaseStatus): LeaseTransition[] {
   return (Object.keys(LEASE_TRANSITIONS) as LeaseTransition[]).filter(
     (transition) => canTransition(from, transition),
+  );
+}
+
+/**
+ * The subset of `availableTransitions` an operator can actually trigger.
+ *
+ * This is what a UI should build its buttons from. It excludes `expire`,
+ * which has no endpoint and belongs to the worker.
+ */
+export function operatorTransitions(from: LeaseStatus): LeaseTransition[] {
+  return availableTransitions(from).filter(
+    (transition) => LEASE_TRANSITIONS[transition].actor === 'operator',
   );
 }

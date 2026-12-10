@@ -52,7 +52,9 @@ export class PaymentsService {
       ...(query.receivedFrom || query.receivedTo
         ? {
             receivedAt: {
-              ...(query.receivedFrom ? { gte: new Date(query.receivedFrom) } : {}),
+              ...(query.receivedFrom
+                ? { gte: new Date(query.receivedFrom) }
+                : {}),
               ...(query.receivedTo ? { lte: new Date(query.receivedTo) } : {}),
             },
           }
@@ -152,8 +154,12 @@ export class PaymentsService {
           },
         },
         transactions: { orderBy: { createdAt: 'desc' } },
-        recordedByUser: { select: { id: true, firstName: true, lastName: true } },
-        confirmedByUser: { select: { id: true, firstName: true, lastName: true } },
+        recordedByUser: {
+          select: { id: true, firstName: true, lastName: true },
+        },
+        confirmedByUser: {
+          select: { id: true, firstName: true, lastName: true },
+        },
       },
     });
 
@@ -212,7 +218,9 @@ export class PaymentsService {
 
     const amount = money(dto.amount);
     if (amount.lessThanOrEqualTo(0)) {
-      throw new UnprocessableEntityException('A payment must be a positive amount');
+      throw new UnprocessableEntityException(
+        'A payment must be a positive amount',
+      );
     }
 
     const payment = await this.prisma.$transaction(async (tx) => {
@@ -385,7 +393,10 @@ export class PaymentsService {
         tableName: 'payments',
         recordId: paymentId,
         oldValues: { status: payment.status } as never,
-        newValues: { status: PaymentStatus.REJECTED, reason: dto.reason } as never,
+        newValues: {
+          status: PaymentStatus.REJECTED,
+          reason: dto.reason,
+        } as never,
       });
     });
 

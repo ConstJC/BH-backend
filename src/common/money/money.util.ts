@@ -52,10 +52,7 @@ export function multiply(a: MoneyInput, b: MoneyInput): Money {
  * Rounding the rate first and multiplying second is how a metered charge ends
  * up a peso off — 142 kWh at ₱11.505 is ₱1633.71, not 142 × ₱11.51.
  */
-export function lineAmount(
-  quantity: MoneyInput,
-  unitRate: MoneyInput,
-): Money {
+export function lineAmount(quantity: MoneyInput, unitRate: MoneyInput): Money {
   return round(new Decimal(quantity).times(unitRate));
 }
 
@@ -69,7 +66,9 @@ export function divide(
   if (divisor.isZero()) {
     throw new Error('Division by zero in money arithmetic');
   }
-  return new Decimal(a).dividedBy(divisor).toDecimalPlaces(scale, Decimal.ROUND_HALF_UP);
+  return new Decimal(a)
+    .dividedBy(divisor)
+    .toDecimalPlaces(scale, Decimal.ROUND_HALF_UP);
 }
 
 /**
@@ -84,7 +83,9 @@ export function splitEvenly(total: MoneyInput, parts: number): Money[] {
     throw new Error(`Cannot split money into ${parts} parts`);
   }
   const amount = round(new Decimal(total));
-  const base = amount.dividedBy(parts).toDecimalPlaces(MONEY_SCALE, Decimal.ROUND_DOWN);
+  const base = amount
+    .dividedBy(parts)
+    .toDecimalPlaces(MONEY_SCALE, Decimal.ROUND_DOWN);
   const shares = Array.from({ length: parts }, () => base);
 
   // Remainder in centavos, spread one at a time.

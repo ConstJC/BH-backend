@@ -2,10 +2,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { InvoiceStatus, LeaseStatus } from '../generated/prisma/client';
 import { add } from '../common/money/money.util';
-import {
-  runAsSystem,
-  runInOrgScope,
-} from '../common/scope/org-scope.context';
+import { runAsSystem, runInOrgScope } from '../common/scope/org-scope.context';
 
 /**
  * The tenant's own view of their tenancy.
@@ -69,7 +66,12 @@ export class MeService {
             select: { id: true, email: true, isEmailVerified: true },
           },
           propertyGroup: {
-            select: { id: true, groupName: true, currencyCode: true, timezone: true },
+            select: {
+              id: true,
+              groupName: true,
+              currencyCode: true,
+              timezone: true,
+            },
           },
         },
       });
@@ -95,7 +97,12 @@ export class MeService {
               unitName: true,
               occupancyMode: true,
               property: {
-                select: { id: true, propertyName: true, addressLine: true, city: true },
+                select: {
+                  id: true,
+                  propertyName: true,
+                  addressLine: true,
+                  city: true,
+                },
               },
             },
           },
@@ -118,7 +125,11 @@ export class MeService {
           where: {
             leaseId: { in: leaseIds },
             status: {
-              in: [InvoiceStatus.ISSUED, InvoiceStatus.PARTIAL, InvoiceStatus.OVERDUE],
+              in: [
+                InvoiceStatus.ISSUED,
+                InvoiceStatus.PARTIAL,
+                InvoiceStatus.OVERDUE,
+              ],
             },
           },
           _sum: { balance: true },
@@ -127,7 +138,11 @@ export class MeService {
           where: {
             leaseId: { in: leaseIds },
             status: {
-              in: [InvoiceStatus.ISSUED, InvoiceStatus.PARTIAL, InvoiceStatus.OVERDUE],
+              in: [
+                InvoiceStatus.ISSUED,
+                InvoiceStatus.PARTIAL,
+                InvoiceStatus.OVERDUE,
+              ],
             },
           },
           orderBy: [{ dueDate: 'asc' }],

@@ -18,12 +18,17 @@ import { createAuditTrail } from '../common/helpers/audit.helper';
 import { checkSubscriptionLimit } from '../common/helpers/subscription-limit.helper';
 import { add, money, multiply, ZERO } from '../common/money/money.util';
 import {
+  isBefore,
   isOnOrBefore,
   periodContaining,
   startOfDay,
+  todayInTimezone,
 } from '../common/billing/billing-period.util';
 import { prorateRent } from '../common/billing/proration.util';
-import { InvoiceAssemblyService, recomputeTotals } from '../billing/invoice-assembly.service';
+import {
+  InvoiceAssemblyService,
+  recomputeTotals,
+} from '../billing/invoice-assembly.service';
 import { InvoiceNumberService } from '../billing/invoice-number.service';
 import { leaseSelectForBilling } from '../billing/invoices.service';
 import { syncUnitStatus } from '../billing/billing-run.service';
@@ -32,6 +37,7 @@ import type { PaginationMeta } from '../common/dto/pagination.dto';
 import {
   assertTransition,
   availableTransitions,
+  operatorTransitions,
   isFreelyEditable,
 } from './lease-state-machine';
 import type { CreateLeaseDto } from './dto/create-lease.dto';
@@ -131,7 +137,8 @@ export class LeasesService {
           // Org billing defaults apply to every new lease so each one need not
           // re-specify them.
           billingDay: dto.billingDay ?? org.defaultBillingDay,
-          billingCutoffDays: dto.billingCutoffDays ?? org.defaultBillingCutoffDays,
+          billingCutoffDays:
+            dto.billingCutoffDays ?? org.defaultBillingCutoffDays,
           gracePeriodDays: dto.gracePeriodDays ?? org.defaultGraceDays,
           prorationMethod: dto.prorationMethod ?? org.defaultProrationMethod,
           rentAmount: dto.rentAmount ?? slot?.monthlyRent ?? unit.monthlyRent,
@@ -201,14 +208,23 @@ export class LeasesService {
     const [billed, outstanding, overdue] = await Promise.all([
       this.prisma.invoice.groupBy({
         by: ['leaseId'],
-        where: { leaseId: { in: leaseIds }, status: { not: InvoiceStatus.VOID } },
+        where: {
+          leaseId: { in: leaseIds },
+          status: { not: InvoiceStatus.VOID },
+        },
         _sum: { total: true, amountPaid: true },
       }),
       this.prisma.invoiceBalanceView.groupBy({
         by: ['leaseId'],
         where: {
           leaseId: { in: leaseIds },
-          status: { in: [InvoiceStatus.ISSUED, InvoiceStatus.PARTIAL, InvoiceStatus.OVERDUE] },
+          status: {
+            in: [
+              InvoiceStatus.ISSUED,
+              InvoiceStatus.PARTIAL,
+              InvoiceStatus.OVERDUE,
+            ],
+          },
         },
         _sum: { balance: true },
       }),
@@ -220,12 +236,19 @@ export class LeasesService {
     ]);
 
     const billedBy = new Map(billed.map((row) => [row.leaseId, row._sum]));
-    const outstandingBy = new Map(outstanding.map((row) => [row.leaseId, row._sum]));
-    const overdueBy = new Map(overdue.map((row) => [row.leaseId, row._count._all]));
+    const outstandingBy = new Map(
+      outstanding.map((row) => [row.leaseId, row._sum]),
+    );
+    const overdueBy = new Map(
+      overdue.map((row) => [row.leaseId, row._count._all]),
+    );
 
     const data = leases.map((lease) => ({
       ...lease,
       availableTransitions: availableTransitions(lease.status),
+      // The buttons a UI may render. `expire` is legal from ACTIVE but only
+      // the worker performs it, so it is absent here.
+      operatorTransitions: operatorTransitions(lease.status),
       invoiceSummary: {
         totalBilled: Number(billedBy.get(lease.id)?.total ?? 0),
         totalPaid: Number(billedBy.get(lease.id)?.amountPaid ?? 0),
@@ -259,7 +282,9 @@ export class LeasesService {
             occupancyMode: true,
             capacity: true,
             status: true,
-            property: { select: { id: true, propertyName: true, addressLine: true } },
+            property: {
+              select: { id: true, propertyName: true, addressLine: true },
+            },
           },
         },
         unitSlot: { select: { id: true, slotLabel: true, status: true } },
@@ -272,7 +297,14 @@ export class LeasesService {
         depositLedger: { orderBy: { createdAt: 'asc' } },
         moveOutInspections: { orderBy: { inspectedAt: 'desc' } },
         renewedFrom: { select: { id: true, leaseNumber: true, endDate: true } },
-        renewedTo: { select: { id: true, leaseNumber: true, startDate: true, status: true } },
+        renewedTo: {
+          select: {
+            id: true,
+            leaseNumber: true,
+            startDate: true,
+            status: true,
+          },
+        },
       },
     });
 
@@ -283,6 +315,7 @@ export class LeasesService {
     return {
       ...lease,
       availableTransitions: availableTransitions(lease.status),
+      operatorTransitions: operatorTransitions(lease.status),
       depositBalance: Number(add(...lease.depositLedger.map((e) => e.amount))),
     };
   }
@@ -307,7 +340,11 @@ export class LeasesService {
             'was already billed.',
         });
       }
-      if (dto.unitId != null || dto.unitSlotId != null || dto.tenantId != null) {
+      if (
+        dto.unitId != null ||
+        dto.unitSlotId != null ||
+        dto.tenantId != null
+      ) {
         throw new ConflictException(
           'The unit, slot and tenant of a committed lease cannot be changed. ' +
             'Cancel or terminate it and create a new lease.',
@@ -317,26 +354,42 @@ export class LeasesService {
 
     const data: Prisma.LeaseUpdateInput = {
       ...(dto.leaseType != null && { leaseType: dto.leaseType }),
-      ...(dto.startDate != null && { startDate: startOfDay(new Date(dto.startDate)) }),
+      ...(dto.startDate != null && {
+        startDate: startOfDay(new Date(dto.startDate)),
+      }),
       ...(dto.endDate !== undefined && {
         endDate: dto.endDate ? startOfDay(new Date(dto.endDate)) : null,
       }),
-      ...(dto.moveInDate != null && { moveInDate: startOfDay(new Date(dto.moveInDate)) }),
+      ...(dto.moveInDate != null && {
+        moveInDate: startOfDay(new Date(dto.moveInDate)),
+      }),
       ...(dto.moveOutDate !== undefined && {
-        moveOutDate: dto.moveOutDate ? startOfDay(new Date(dto.moveOutDate)) : null,
+        moveOutDate: dto.moveOutDate
+          ? startOfDay(new Date(dto.moveOutDate))
+          : null,
       }),
       ...(dto.billingDay != null && { billingDay: dto.billingDay }),
-      ...(dto.billingCutoffDays != null && { billingCutoffDays: dto.billingCutoffDays }),
-      ...(dto.gracePeriodDays != null && { gracePeriodDays: dto.gracePeriodDays }),
-      ...(dto.prorationMethod != null && { prorationMethod: dto.prorationMethod }),
+      ...(dto.billingCutoffDays != null && {
+        billingCutoffDays: dto.billingCutoffDays,
+      }),
+      ...(dto.gracePeriodDays != null && {
+        gracePeriodDays: dto.gracePeriodDays,
+      }),
+      ...(dto.prorationMethod != null && {
+        prorationMethod: dto.prorationMethod,
+      }),
       ...(dto.lateFeeType !== undefined && { lateFeeType: dto.lateFeeType }),
       ...(dto.lateFeeValue !== undefined && { lateFeeValue: dto.lateFeeValue }),
       ...(isFreelyEditable(lease.status) && {
         ...(dto.rentAmount != null && { rentAmount: dto.rentAmount }),
-        ...(dto.securityDeposit != null && { securityDeposit: dto.securityDeposit }),
+        ...(dto.securityDeposit != null && {
+          securityDeposit: dto.securityDeposit,
+        }),
         ...(dto.advanceMonths != null && { advanceMonths: dto.advanceMonths }),
         ...(dto.unitId != null && { unit: { connect: { id: dto.unitId } } }),
-        ...(dto.tenantId != null && { tenant: { connect: { id: dto.tenantId } } }),
+        ...(dto.tenantId != null && {
+          tenant: { connect: { id: dto.tenantId } },
+        }),
         ...(dto.unitSlotId !== undefined && {
           unitSlot: dto.unitSlotId
             ? { connect: { id: dto.unitSlotId } }
@@ -356,7 +409,8 @@ export class LeasesService {
       if (result.count === 0) {
         throw new ConflictException({
           code: 'STALE_VERSION',
-          message: 'This lease was changed by someone else. Reload and try again.',
+          message:
+            'This lease was changed by someone else. Reload and try again.',
         });
       }
       await createAuditTrail(tx as never, {
@@ -387,13 +441,20 @@ export class LeasesService {
    * put an active lease on the same unit. Here the second one loses to the
    * index and gets a 409.
    */
-  async commit(pgId: string, leaseId: string, userId: string, dto: CommitLeaseDto) {
+  async commit(
+    pgId: string,
+    leaseId: string,
+    userId: string,
+    dto: CommitLeaseDto,
+  ) {
     const lease = await this.requireLease(leaseId);
     const to = assertTransition(lease.status, 'commit');
 
     const org = await this.prisma.propertyGroup.findUniqueOrThrow({
       where: { id: pgId },
-      select: { currencyCode: true },
+      // timezone decides which calendar day "today" is. Without it the invoice
+      // dates fall a day early for the first eight hours of every Manila day.
+      select: { currencyCode: true, timezone: true },
     });
 
     try {
@@ -405,7 +466,8 @@ export class LeasesService {
         if (updated.count === 0) {
           throw new ConflictException({
             code: 'STALE_VERSION',
-            message: 'This lease was changed by someone else. Reload and try again.',
+            message:
+              'This lease was changed by someone else. Reload and try again.',
           });
         }
 
@@ -423,14 +485,25 @@ export class LeasesService {
         const advance = multiply(lease.rentAmount, lease.advanceMonths);
 
         if (deposit.greaterThan(0) || advance.greaterThan(0)) {
-          const invoiceNumber = await this.numbers.allocate(tx, pgId, new Date());
-          const today = startOfDay(dto.committedAt ? new Date(dto.committedAt) : new Date());
-          const dueDate = dto.dueDate ? startOfDay(new Date(dto.dueDate)) : today;
+          const committedOn = dto.committedAt
+            ? startOfDay(new Date(dto.committedAt))
+            : todayInTimezone(org.timezone);
+          // The org's calendar date, not the server's: the number carries a
+          // year, and for the first eight hours of 1 January in Manila the
+          // UTC year is still the old one.
+          const invoiceNumber = await this.numbers.allocate(
+            tx,
+            pgId,
+            committedOn,
+          );
+          const dueDate = dto.dueDate
+            ? startOfDay(new Date(dto.dueDate))
+            : committedOn;
 
           const invoice = await tx.invoice.create({
             data: {
               leaseId,
-              periodStart: today,
+              periodStart: committedOn,
               periodEnd: lease.moveInDate,
               invoiceNumber,
               issuedAt: new Date(),
@@ -496,18 +569,37 @@ export class LeasesService {
    * move-in day. The worker does this on the move-in date; this endpoint is the
    * manual early activation.
    */
-  async activate(pgId: string, leaseId: string, userId: string, dto: ActivateLeaseDto) {
+  async activate(
+    pgId: string,
+    leaseId: string,
+    userId: string,
+    dto: ActivateLeaseDto,
+  ) {
     const lease = await this.requireLease(leaseId);
     const to = assertTransition(lease.status, 'activate');
 
     const org = await this.prisma.propertyGroup.findUniqueOrThrow({
       where: { id: pgId },
-      select: { currencyCode: true },
+      select: { currencyCode: true, timezone: true },
     });
 
-    const activationDate = startOfDay(
-      dto.activatedOn ? new Date(dto.activatedOn) : new Date(),
-    );
+    const requestedDate = dto.activatedOn
+      ? startOfDay(new Date(dto.activatedOn))
+      : todayInTimezone(org.timezone);
+
+    // Occupancy cannot begin before the lease does. Without this an activation
+    // on the lease's own start date could land a day earlier and prorate rent
+    // for a day the tenancy did not exist.
+    if (isBefore(requestedDate, lease.startDate)) {
+      throw new ConflictException({
+        code: 'ACTIVATION_BEFORE_START',
+        message:
+          `Cannot activate on ${requestedDate.toISOString().slice(0, 10)}: the ` +
+          `lease starts on ${lease.startDate.toISOString().slice(0, 10)}.`,
+      });
+    }
+
+    const activationDate = requestedDate;
 
     await this.prisma.$transaction(async (tx) => {
       const updated = await tx.lease.updateMany({
@@ -523,7 +615,8 @@ export class LeasesService {
       if (updated.count === 0) {
         throw new ConflictException({
           code: 'STALE_VERSION',
-          message: 'This lease was changed by someone else. Reload and try again.',
+          message:
+            'This lease was changed by someone else. Reload and try again.',
         });
       }
 
@@ -624,7 +717,8 @@ export class LeasesService {
       if (updated.count === 0) {
         throw new ConflictException({
           code: 'STALE_VERSION',
-          message: 'This lease was changed by someone else. Reload and try again.',
+          message:
+            'This lease was changed by someone else. Reload and try again.',
         });
       }
 
@@ -668,7 +762,7 @@ export class LeasesService {
 
       // Occupancy and accounting are decoupled: the bed frees when the tenant
       // leaves, not when the books close.
-      if (lease.unitSlotId && isOnOrBefore(effectiveDate, startOfDay(new Date()))) {
+      if (lease.unitSlotId && isOnOrBefore(effectiveDate, todayInTimezone())) {
         await tx.unitSlot.update({
           where: { id: lease.unitSlotId },
           data: { status: 'AVAILABLE' },
@@ -712,7 +806,8 @@ export class LeasesService {
       if (updated.count === 0) {
         throw new ConflictException({
           code: 'STALE_VERSION',
-          message: 'This lease was changed by someone else. Reload and try again.',
+          message:
+            'This lease was changed by someone else. Reload and try again.',
         });
       }
 
@@ -722,7 +817,9 @@ export class LeasesService {
         where: { leaseId, status: { not: InvoiceStatus.VOID } },
         select: { id: true, _count: { select: { allocations: true } } },
       });
-      const voidable = invoices.filter((i) => i._count.allocations === 0).map((i) => i.id);
+      const voidable = invoices
+        .filter((i) => i._count.allocations === 0)
+        .map((i) => i.id);
       if (voidable.length > 0) {
         await tx.invoice.updateMany({
           where: { id: { in: voidable } },
@@ -782,7 +879,8 @@ export class LeasesService {
       if (updated.count === 0) {
         throw new ConflictException({
           code: 'STALE_VERSION',
-          message: 'This lease was changed by someone else. Reload and try again.',
+          message:
+            'This lease was changed by someone else. Reload and try again.',
         });
       }
 
@@ -823,7 +921,12 @@ export class LeasesService {
    * option was close-and-recreate — which lost deposit continuity and tenure
    * history, the two things renewal exists to preserve.
    */
-  async renew(pgId: string, leaseId: string, userId: string, dto: RenewLeaseDto) {
+  async renew(
+    pgId: string,
+    leaseId: string,
+    userId: string,
+    dto: RenewLeaseDto,
+  ) {
     const lease = await this.requireLease(leaseId);
 
     if (
@@ -852,7 +955,11 @@ export class LeasesService {
     const endDate = dto.endDate ? startOfDay(new Date(dto.endDate)) : null;
 
     const successor = await this.prisma.$transaction(async (tx) => {
-      const leaseNumber = await this.numbers.allocateLeaseNumber(tx, pgId, startDate);
+      const leaseNumber = await this.numbers.allocateLeaseNumber(
+        tx,
+        pgId,
+        startDate,
+      );
 
       const created = await tx.lease.create({
         data: {
@@ -939,10 +1046,17 @@ export class LeasesService {
    * before the new one takes effect, so an invoice already issued at the old
    * rent stays correct.
    */
-  async addRentSchedule(leaseId: string, userId: string, dto: AddRentScheduleDto) {
+  async addRentSchedule(
+    leaseId: string,
+    userId: string,
+    dto: AddRentScheduleDto,
+  ) {
     const lease = await this.requireLease(leaseId);
 
-    if (lease.status !== LeaseStatus.ACTIVE && lease.status !== LeaseStatus.PENDING_MOVE_IN) {
+    if (
+      lease.status !== LeaseStatus.ACTIVE &&
+      lease.status !== LeaseStatus.PENDING_MOVE_IN
+    ) {
       throw new ConflictException(
         `Rent changes apply to a live lease; this one is ${lease.status}.`,
       );
@@ -998,7 +1112,9 @@ export class LeasesService {
   // ── Internals ───────────────────────────────────────────────────────────
 
   private async requireLease(leaseId: string) {
-    const lease = await this.prisma.lease.findUnique({ where: { id: leaseId } });
+    const lease = await this.prisma.lease.findUnique({
+      where: { id: leaseId },
+    });
     if (!lease) {
       throw new NotFoundException('Lease not found');
     }
@@ -1035,7 +1151,9 @@ export class LeasesService {
       select: { id: true, monthlyRent: true, status: true },
     });
     if (!slot) {
-      throw new BadRequestException('That bed slot does not belong to this unit.');
+      throw new BadRequestException(
+        'That bed slot does not belong to this unit.',
+      );
     }
     return slot;
   }

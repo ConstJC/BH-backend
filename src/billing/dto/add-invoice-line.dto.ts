@@ -18,7 +18,8 @@ export class AddInvoiceLineDto {
 
   @ApiProperty({
     example: 'Replacement door key',
-    description: 'Tenant-facing text — it appears on the invoice and the receipt.',
+    description:
+      'Tenant-facing text — it appears on the invoice and the receipt.',
   })
   @IsString()
   @MinLength(1)
@@ -31,12 +32,17 @@ export class AddInvoiceLineDto {
   @Type(() => Number)
   quantity?: number;
 
-  @ApiProperty({ example: 250, description: 'Rate per unit, snapshotted on the line.' })
+  @ApiProperty({
+    example: 250,
+    description: 'Rate per unit, snapshotted on the line.',
+  })
   @IsNumber({ maxDecimalPlaces: 4 })
   @Type(() => Number)
   unitRate: number;
 
-  @ApiPropertyOptional({ description: "Set when the line's window differs from the invoice's." })
+  @ApiPropertyOptional({
+    description: "Set when the line's window differs from the invoice's.",
+  })
   @IsOptional()
   @IsDateString()
   periodStart?: string;

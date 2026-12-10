@@ -32,7 +32,9 @@ export class UnitSlotInputDto {
   @Type(() => Number)
   monthlyRent?: number;
 
-  @ApiPropertyOptional({ description: 'A single vacant bed can be listed publicly on its own.' })
+  @ApiPropertyOptional({
+    description: 'A single vacant bed can be listed publicly on its own.',
+  })
   @IsOptional()
   @IsBoolean()
   isListedPublicly?: boolean;

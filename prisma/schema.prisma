@@ -623,6 +623,77 @@ model SubscriptionPlanPermission {
   @@map("subscription_plan_permissions")
 }
 
+// --- Admin-managed roles and menus (Settings > Roles / Menus) ----------------
+// Separate from FeatureMenu on purpose: FeatureMenu is the landlord plan
+// entitlement catalog and feeds PlanAccessGuard. Mixing admin menus into it
+// would leak them into plan editing.
+
+enum AccessScope {
+  SYSTEM_ADMIN
+  LANDLORD
+  BOTH
+
+  @@map("access_scope_enum")
+}
+
+model AccessRole {
+  id          String      @id @default(cuid())
+  code        String      @unique
+  name        String
+  scope       AccessScope @default(SYSTEM_ADMIN)
+  description String?
+  /// Seeded roles that cannot be archived.
+  isSystem    Boolean     @default(false)
+  isActive    Boolean     @default(true)
+
+  version   Int       @default(1)
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  roleMenus AccessRoleMenu[]
+
+  @@index([scope, isActive])
+  @@map("access_roles")
+}
+
+model AccessMenu {
+  id           String      @id @default(cuid())
+  code         String      @unique
+  label        String
+  scope        AccessScope @default(SYSTEM_ADMIN)
+  routePattern String
+  sortOrder    Int         @default(0)
+  iconKey      String?
+  isVisible    Boolean     @default(true)
+  isActive     Boolean     @default(true)
+
+  version   Int       @default(1)
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  roleMenus AccessRoleMenu[]
+
+  @@index([scope, isActive, sortOrder])
+  @@map("access_menus")
+}
+
+model AccessRoleMenu {
+  id     String @id @default(cuid())
+  roleId String
+  menuId String
+
+  createdAt DateTime @default(now())
+
+  role AccessRole @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  menu AccessMenu @relation(fields: [menuId], references: [id], onDelete: Cascade)
+
+  @@unique([roleId, menuId])
+  @@index([menuId])
+  @@map("access_role_menus")
+}
+
 // =============================================================================
 // SUBSCRIPTION & PLATFORM BILLING TABLES (4)
 // =============================================================================

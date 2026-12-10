@@ -27,7 +27,9 @@ export class AllocationInputDto {
 }
 
 export class RecordPaymentDto {
-  @ApiProperty({ description: 'A payment attaches to the lease, then allocates to invoices.' })
+  @ApiProperty({
+    description: 'A payment attaches to the lease, then allocates to invoices.',
+  })
   @IsString()
   leaseId: string;
 
@@ -46,13 +48,18 @@ export class RecordPaymentDto {
   @IsDateString()
   receivedAt?: string;
 
-  @ApiPropertyOptional({ example: 'OR-004512', description: 'OR number, GCash ref, deposit slip.' })
+  @ApiPropertyOptional({
+    example: 'OR-004512',
+    description: 'OR number, GCash ref, deposit slip.',
+  })
   @IsOptional()
   @IsString()
   @MaxLength(200)
   reference?: string;
 
-  @ApiPropertyOptional({ description: 'Photo of the receipt or transfer slip.' })
+  @ApiPropertyOptional({
+    description: 'Photo of the receipt or transfer slip.',
+  })
   @IsOptional()
   @IsString()
   proofUrl?: string;

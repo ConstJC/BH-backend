@@ -15,6 +15,9 @@ import { UserTypes } from '../auth/decorators/user-type.decorator';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { Roles } from '../common/decorators/roles.decorator';
 import { RolesGuard } from '../common/guards/roles.guard';
+import { OrgScopeGuard } from '../common/guards/org-scope.guard';
+import { SystemScope } from '../common/scope/system-scope.decorator';
+import { GetUser } from '../common/decorators/get-user.decorator';
 import { UserRole, UserType } from '../generated/prisma/client';
 import { AdminSettingsService } from './admin-settings.service';
 import { CreateAccessMenuDto } from './dto/create-access-menu.dto';
@@ -23,13 +26,14 @@ import { ListAccessQueryDto } from './dto/list-access-query.dto';
 import { UpdateAccessMenuDto } from './dto/update-access-menu.dto';
 import { UpdateAccessRoleDto } from './dto/update-access-role.dto';
 import { UpdateRoleMenuAccessDto } from './dto/update-role-menu-access.dto';
-import { UpdateRolePermissionAccessDto } from './dto/update-role-permission-access.dto';
 
 @ApiTags('Admin Settings')
 @Controller('admin/settings')
-@UseGuards(JwtAuthGuard, RolesGuard, UserTypeGuard)
+@UseGuards(JwtAuthGuard, RolesGuard, UserTypeGuard, OrgScopeGuard)
 @Roles(UserRole.ADMIN)
 @UserTypes(UserType.SYSTEM_ADMIN)
+// Roles and menus are platform-wide catalogs, not organization data.
+@SystemScope('platform admin settings are not organization-scoped')
 @ApiBearerAuth('JWT-auth')
 export class AdminSettingsController {
   constructor(private readonly service: AdminSettingsService) {}
@@ -40,8 +44,11 @@ export class AdminSettingsController {
   }
 
   @Post('menus')
-  async createMenu(@Body() dto: CreateAccessMenuDto) {
-    return this.service.createMenu(dto);
+  async createMenu(
+    @Body() dto: CreateAccessMenuDto,
+    @GetUser('id') userId: string,
+  ) {
+    return this.service.createMenu(dto, userId);
   }
 
   @Get('menus/:id')
@@ -50,18 +57,22 @@ export class AdminSettingsController {
   }
 
   @Patch('menus/:id')
-  async updateMenu(@Param('id') id: string, @Body() dto: UpdateAccessMenuDto) {
-    return this.service.updateMenu(id, dto);
+  async updateMenu(
+    @Param('id') id: string,
+    @Body() dto: UpdateAccessMenuDto,
+    @GetUser('id') userId: string,
+  ) {
+    return this.service.updateMenu(id, dto, userId);
   }
 
   @Patch('menus/:id/archive')
-  async archiveMenu(@Param('id') id: string) {
-    return this.service.archiveMenu(id);
+  async archiveMenu(@Param('id') id: string, @GetUser('id') userId: string) {
+    return this.service.archiveMenu(id, userId);
   }
 
   @Patch('menus/:id/restore')
-  async restoreMenu(@Param('id') id: string) {
-    return this.service.restoreMenu(id);
+  async restoreMenu(@Param('id') id: string, @GetUser('id') userId: string) {
+    return this.service.restoreMenu(id, userId);
   }
 
   @Get('roles')
@@ -70,8 +81,11 @@ export class AdminSettingsController {
   }
 
   @Post('roles')
-  async createRole(@Body() dto: CreateAccessRoleDto) {
-    return this.service.createRole(dto);
+  async createRole(
+    @Body() dto: CreateAccessRoleDto,
+    @GetUser('id') userId: string,
+  ) {
+    return this.service.createRole(dto, userId);
   }
 
   @Get('roles/:id')
@@ -80,18 +94,22 @@ export class AdminSettingsController {
   }
 
   @Patch('roles/:id')
-  async updateRole(@Param('id') id: string, @Body() dto: UpdateAccessRoleDto) {
-    return this.service.updateRole(id, dto);
+  async updateRole(
+    @Param('id') id: string,
+    @Body() dto: UpdateAccessRoleDto,
+    @GetUser('id') userId: string,
+  ) {
+    return this.service.updateRole(id, dto, userId);
   }
 
   @Patch('roles/:id/archive')
-  async archiveRole(@Param('id') id: string) {
-    return this.service.archiveRole(id);
+  async archiveRole(@Param('id') id: string, @GetUser('id') userId: string) {
+    return this.service.archiveRole(id, userId);
   }
 
   @Patch('roles/:id/restore')
-  async restoreRole(@Param('id') id: string) {
-    return this.service.restoreRole(id);
+  async restoreRole(@Param('id') id: string, @GetUser('id') userId: string) {
+    return this.service.restoreRole(id, userId);
   }
 
   @Get('roles/:id/access')
@@ -103,15 +121,8 @@ export class AdminSettingsController {
   async updateRoleMenuAccess(
     @Param('id') id: string,
     @Body() dto: UpdateRoleMenuAccessDto,
+    @GetUser('id') userId: string,
   ) {
-    return this.service.updateRoleMenuAccess(id, dto);
-  }
-
-  @Put('roles/:id/access/permissions')
-  async updateRolePermissionAccess(
-    @Param('id') id: string,
-    @Body() dto: UpdateRolePermissionAccessDto,
-  ) {
-    return this.service.updateRolePermissionAccess(id, dto);
+    return this.service.updateRoleMenuAccess(id, dto, userId);
   }
 }

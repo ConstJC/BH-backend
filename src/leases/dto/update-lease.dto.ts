@@ -91,7 +91,9 @@ export class UpdateLeaseDto {
   @IsEnum(ProrationMethod)
   prorationMethod?: ProrationMethod;
 
-  @ApiPropertyOptional({ description: 'DRAFT only — otherwise use the rent schedule.' })
+  @ApiPropertyOptional({
+    description: 'DRAFT only — otherwise use the rent schedule.',
+  })
   @IsOptional()
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)

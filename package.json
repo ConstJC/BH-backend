@@ -17,7 +17,7 @@
     "test:watch": "NODE_OPTIONS=--experimental-vm-modules jest --watch",
     "test:cov": "NODE_OPTIONS=--experimental-vm-modules jest --coverage",
     "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
-    "test:e2e": "NODE_OPTIONS=--experimental-vm-modules jest --config ./test/jest-e2e.json",
+    "test:e2e": "npm run clean:fixtures && NODE_OPTIONS=--experimental-vm-modules jest --config ./test/jest-e2e.json",
     "db:start": "docker-compose -f docker-compose-db.yml up -d",
     "db:stop": "docker-compose -f docker-compose-db.yml down",
     "db:dev": "tsx ./cli/db-dev-migrate.ts",
@@ -38,7 +38,8 @@
     "pre-commit": "concurrently \"lint-staged --allow-empty\" \"npm run check:types\" \"npm run check:spell\"",
     "gen:relations": "tsx scripts/generate-relation-map.ts",
     "check:relations": "tsx scripts/generate-relation-map.ts --check",
-    "check:ci": "npm run check:types && npm run check:relations && npm run check:db && npm test && npm run test:e2e"
+    "check:ci": "npm run check:types && npm run check:relations && npm run check:db && npm test && npm run test:e2e",
+    "clean:fixtures": "tsx scripts/clean-test-fixtures.ts"
   },
   "dependencies": {
     "@nestjs/common": "^11.0.1",

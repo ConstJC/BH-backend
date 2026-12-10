@@ -24,7 +24,7 @@ function transform(value: unknown): unknown {
   }
 
   if (Prisma.Decimal.isDecimal(value)) {
-    return (value as Prisma.Decimal).toNumber();
+    return value.toNumber();
   }
 
   // BigInt (audit_trail.id) is likewise not JSON-serializable.

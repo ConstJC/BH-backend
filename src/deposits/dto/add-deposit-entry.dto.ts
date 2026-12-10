@@ -29,7 +29,8 @@ export class AddDepositEntryDto {
 
   @ApiProperty({
     example: 'Repainting of bedroom wall — see move-out inspection',
-    description: 'Required on every entry; a deduction without a reason is indefensible.',
+    description:
+      'Required on every entry; a deduction without a reason is indefensible.',
   })
   @IsString()
   @MinLength(3)
@@ -37,18 +38,23 @@ export class AddDepositEntryDto {
   reason: string;
 
   @ApiPropertyOptional({
-    description: 'Evidence photo. Strongly recommended for a deduction — disputes turn on it.',
+    description:
+      'Evidence photo. Strongly recommended for a deduction — disputes turn on it.',
   })
   @IsOptional()
   @IsString()
   evidenceUrl?: string;
 
-  @ApiPropertyOptional({ description: 'Required for APPLIED_TO_RENT: the invoice settled.' })
+  @ApiPropertyOptional({
+    description: 'Required for APPLIED_TO_RENT: the invoice settled.',
+  })
   @IsOptional()
   @IsString()
   relatedInvoiceId?: string;
 
-  @ApiPropertyOptional({ description: 'Required for CARRIED_FORWARD: the successor lease.' })
+  @ApiPropertyOptional({
+    description: 'Required for CARRIED_FORWARD: the successor lease.',
+  })
   @IsOptional()
   @IsString()
   relatedLeaseId?: string;

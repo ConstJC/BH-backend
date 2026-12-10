@@ -15,6 +15,7 @@ import {
   resolveBillingDay,
   startOfDay,
   todayInTimezone,
+  DEFAULT_TIME_ZONE,
   utcDate,
 } from './billing-period.util';
 
@@ -186,20 +187,24 @@ describe('billing period arithmetic', () => {
     });
 
     it('strips a time component so a Date round-trips a date column', () => {
-      expect(startOfDay(new Date('2026-09-15T23:45:00.000Z')).toISOString()).toBe(
-        '2026-09-15T00:00:00.000Z',
-      );
+      expect(
+        startOfDay(new Date('2026-09-15T23:45:00.000Z')).toISOString(),
+      ).toBe('2026-09-15T00:00:00.000Z');
     });
 
     it('compares calendar dates, ignoring time', () => {
-      expect(isSameDay(new Date('2026-09-15T01:00:00Z'), d('2026-09-15'))).toBe(true);
+      expect(isSameDay(new Date('2026-09-15T01:00:00Z'), d('2026-09-15'))).toBe(
+        true,
+      );
       expect(isOnOrBefore(d('2026-09-15'), d('2026-09-15'))).toBe(true);
       expect(isOnOrAfter(d('2026-09-15'), d('2026-09-15'))).toBe(true);
       expect(isOnOrBefore(d('2026-09-16'), d('2026-09-15'))).toBe(false);
     });
 
     it('builds a UTC calendar date', () => {
-      expect(utcDate(2026, 8, 15).toISOString()).toBe('2026-09-15T00:00:00.000Z');
+      expect(utcDate(2026, 8, 15).toISOString()).toBe(
+        '2026-09-15T00:00:00.000Z',
+      );
     });
   });
 
@@ -214,7 +219,19 @@ describe('billing period arithmetic', () => {
 
     it('handles a timezone behind UTC', () => {
       const instant = new Date('2026-09-16T02:00:00.000Z');
-      expect(iso(todayInTimezone('America/Los_Angeles', instant))).toBe('2026-09-15');
+      expect(iso(todayInTimezone('America/Los_Angeles', instant))).toBe(
+        '2026-09-15',
+      );
+    });
+
+    it('defaults to the organization default zone, not UTC', () => {
+      // The bug this guards: a lease committed at 00:40 Manila on 9 September
+      // produced an invoice dated the 8th and already past due, because the
+      // caller reached for startOfDay(new Date()) instead of this.
+      const instant = new Date('2026-09-08T16:40:00.000Z');
+      expect(iso(todayInTimezone(undefined, instant))).toBe('2026-09-09');
+      expect(iso(startOfDay(instant))).toBe('2026-09-08');
+      expect(DEFAULT_TIME_ZONE).toBe('Asia/Manila');
     });
 
     it('defaults to the current instant when none is given', () => {

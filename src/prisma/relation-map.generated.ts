@@ -12,6 +12,28 @@ export type RelationInfo = { target: string; isList: boolean };
  * a list — Prisma accepts a nested `where` only on a list relation.
  */
 export const RELATION_MAP: Record<string, Record<string, RelationInfo>> = {
+  "AccessMenu": {
+    "roleMenus": {
+      "target": "AccessRoleMenu",
+      "isList": true
+    }
+  },
+  "AccessRole": {
+    "roleMenus": {
+      "target": "AccessRoleMenu",
+      "isList": true
+    }
+  },
+  "AccessRoleMenu": {
+    "role": {
+      "target": "AccessRole",
+      "isList": false
+    },
+    "menu": {
+      "target": "AccessMenu",
+      "isList": false
+    }
+  },
   "AuditTrail": {
     "user": {
       "target": "User",
@@ -708,6 +730,8 @@ export const RELATION_MAP: Record<string, Record<string, RelationInfo>> = {
 
 /** Models carrying a deletedAt column, so a read can exclude deleted rows. */
 export const SOFT_DELETABLE_MODELS: ReadonlySet<string> = new Set([
+  "AccessMenu",
+  "AccessRole",
   "DepositLedger",
   "FeatureMenu",
   "FeaturePermission",

@@ -216,6 +216,25 @@ const day = (iso: string) => new Date(`${iso}T00:00:00.000Z`)
 const endOfMonth = (date: Date) =>
     new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0))
 
+// ── Admin roles and menus (Settings > Roles / Menus) ────────────────────────
+// Mirrors the admin sidebar. SUPER_ADMIN is a system role: it cannot be
+// archived, and the seed always re-grants it every menu.
+const adminMenuSeed = [
+    { code: 'ADMIN_DASHBOARD', label: 'Dashboard', routePattern: '/dashboard', sortOrder: 10, iconKey: 'LayoutDashboard' },
+    { code: 'ADMIN_PROPERTY_GROUPS', label: 'Property Groups', routePattern: '/dashboard/property-groups', sortOrder: 20, iconKey: 'Building2' },
+    { code: 'ADMIN_USERS', label: 'Users', routePattern: '/dashboard/users', sortOrder: 30, iconKey: 'Users' },
+    { code: 'ADMIN_SUBSCRIPTIONS', label: 'Subscriptions', routePattern: '/dashboard/subscriptions', sortOrder: 40, iconKey: 'CreditCard' },
+    { code: 'ADMIN_SUBSCRIPTION_PLANS', label: 'Subscription Plans', routePattern: '/dashboard/subscription-plans', sortOrder: 50, iconKey: 'BadgeDollarSign' },
+    { code: 'ADMIN_REPORTS', label: 'Reports', routePattern: '/dashboard/reports', sortOrder: 60, iconKey: 'BarChart3' },
+    { code: 'ADMIN_SETTINGS_ROLES', label: 'Roles', routePattern: '/dashboard/settings/roles', sortOrder: 70, iconKey: 'Settings' },
+    { code: 'ADMIN_SETTINGS_MENUS', label: 'Menus', routePattern: '/dashboard/settings/menus', sortOrder: 80, iconKey: 'Settings' },
+]
+const adminRoleSeed = [
+    { code: 'SUPER_ADMIN', name: 'Super Admin', isSystem: true, description: 'Full platform access. Cannot be archived.', menus: 'ALL' as const },
+    { code: 'SUPPORT', name: 'Support', isSystem: false, description: 'Helps landlords and users.', menus: ['ADMIN_DASHBOARD', 'ADMIN_PROPERTY_GROUPS', 'ADMIN_USERS'] },
+    { code: 'FINANCE', name: 'Finance', isSystem: false, description: 'Subscriptions, plans and reporting.', menus: ['ADMIN_DASHBOARD', 'ADMIN_SUBSCRIPTIONS', 'ADMIN_SUBSCRIPTION_PLANS', 'ADMIN_REPORTS'] },
+]
+
 async function main() {
     console.log('\n🌱  Seeding RentHub (v4 domain)\n')
 
@@ -308,6 +327,32 @@ async function main() {
     }
     console.log(`   ✓ ${planSeedRecords.length} plans · ${menuCatalogSeed.length} menus · ${permissionCatalogSeed.length} permissions`)
     console.log(`   ✓ ${menuMappings} plan-menu · ${permissionMappings} plan-permission rows\n`)
+
+    // ── 2b. Admin roles and menus ─────────────────────────────────────────
+    console.log('🧭  Admin roles and menus...')
+    const accessMenuByCode = new Map<string, { id: string }>()
+    for (const menu of adminMenuSeed) {
+        // update omits `scope`/`isVisible` so an admin's edits survive a reseed.
+        const record = await prisma.accessMenu.upsert({
+            where: { code: menu.code },
+            update: { label: menu.label, routePattern: menu.routePattern, sortOrder: menu.sortOrder },
+            create: { ...menu, scope: 'SYSTEM_ADMIN' },
+        })
+        accessMenuByCode.set(menu.code, record)
+    }
+    for (const role of adminRoleSeed) {
+        const record = await prisma.accessRole.upsert({
+            where: { code: role.code },
+            update: { isSystem: role.isSystem },
+            create: { code: role.code, name: role.name, description: role.description, isSystem: role.isSystem, scope: 'SYSTEM_ADMIN' },
+        })
+        const codes = role.menus === 'ALL' ? adminMenuSeed.map((m) => m.code) : role.menus
+        await prisma.accessRoleMenu.createMany({
+            data: codes.map((c) => ({ roleId: record.id, menuId: accessMenuByCode.get(c)!.id })),
+            skipDuplicates: true,
+        })
+    }
+    console.log(`   ✓ ${adminMenuSeed.length} menus · ${adminRoleSeed.length} roles\n`)
 
     // ── 3. Platform add-on catalog ────────────────────────────────────────
     console.log('⚡  Platform add-on catalog...')
@@ -404,6 +449,17 @@ async function main() {
             // A pending invite: acceptedAt is null, so OrgScopeGuard rejects it.
             { propertyGroupId: pg3.id, userId: staffUser.id, roleId: roleStaff.id, invitedAt: day('2026-08-20') },
         ],
+    })
+
+    // An org-owned add-on alongside the platform ones. A propertyGroupId here
+    // is what separates "this landlord's own" from the shared catalog: only
+    // these are editable from the landlord's Add-ons screen.
+    await prisma.unitAddonCatalog.create({
+        data: {
+            propertyGroupId: pg1.id, name: 'Laundry', category: 'laundry',
+            billingType: 'METERED', billingFrequency: 'MONTHLY',
+            unitOfMeasure: 'load', defaultRate: 80,
+        },
     })
 
     const periodStart = day('2026-09-01')

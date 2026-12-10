@@ -87,13 +87,22 @@ describe('money arithmetic', () => {
     it('splits a shared meter so the shares sum to exactly the reading', () => {
       // Naive division gives 333.33 x 3 = 999.99 and loses a centavo.
       const shares = splitEvenly('1000.00', 3);
-      expect(shares.map((s) => s.toString())).toEqual(['333.34', '333.33', '333.33']);
+      expect(shares.map((s) => s.toString())).toEqual([
+        '333.34',
+        '333.33',
+        '333.33',
+      ]);
       expect(add(...shares).toString()).toBe('1000');
     });
 
     it('splits evenly when it divides exactly', () => {
       const shares = splitEvenly('1200.00', 4);
-      expect(shares.map((s) => s.toString())).toEqual(['300', '300', '300', '300']);
+      expect(shares.map((s) => s.toString())).toEqual([
+        '300',
+        '300',
+        '300',
+        '300',
+      ]);
     });
 
     it('splits the seeded dorm electricity across two occupied beds', () => {
@@ -122,7 +131,9 @@ describe('money arithmetic', () => {
     });
 
     it('returns the whole amount for a single part', () => {
-      expect(splitEvenly('999.99', 1).map((s) => s.toString())).toEqual(['999.99']);
+      expect(splitEvenly('999.99', 1).map((s) => s.toString())).toEqual([
+        '999.99',
+      ]);
     });
   });
 

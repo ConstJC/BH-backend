@@ -1,5 +1,9 @@
 import { add, type Money } from '../money/money.util';
-import { firstPeriod, nextPeriod, periodContaining } from './billing-period.util';
+import {
+  firstPeriod,
+  nextPeriod,
+  periodContaining,
+} from './billing-period.util';
 import { lateFee, prorateRent } from './proration.util';
 
 const d = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
@@ -111,9 +115,7 @@ describe('proration', () => {
     let period = periodContaining(d('2026-01-01'), 1);
     const amounts: Money[] = [];
     for (let i = 0; i < 12; i += 1) {
-      amounts.push(
-        prorateRent({ monthlyRent: '12000.00', period }).amount,
-      );
+      amounts.push(prorateRent({ monthlyRent: '12000.00', period }).amount);
       period = nextPeriod(period, 1);
     }
     expect(add(...amounts).toString()).toBe('144000');
@@ -152,36 +154,60 @@ describe('late fee', () => {
   it('charges a flat fee per the lease terms', () => {
     // Jose's bed lease carries a ₱200 flat late fee.
     expect(
-      lateFee({ overdueBalance: '3800.00', lateFeeType: 'FLAT', lateFeeValue: 200 }).toString(),
+      lateFee({
+        overdueBalance: '3800.00',
+        lateFeeType: 'FLAT',
+        lateFeeValue: 200,
+      }).toString(),
     ).toBe('200');
   });
 
   it('charges a percentage of what is still owed', () => {
     // Ana's lease carries 2% of the overdue balance.
     expect(
-      lateFee({ overdueBalance: '12500.00', lateFeeType: 'PERCENT', lateFeeValue: 2 }).toString(),
+      lateFee({
+        overdueBalance: '12500.00',
+        lateFeeType: 'PERCENT',
+        lateFeeValue: 2,
+      }).toString(),
     ).toBe('250');
   });
 
   it('charges nothing when the lease has no late-fee terms', () => {
     expect(lateFee({ overdueBalance: '12500.00' }).toString()).toBe('0');
     expect(
-      lateFee({ overdueBalance: '12500.00', lateFeeType: 'PERCENT', lateFeeValue: null }).toString(),
+      lateFee({
+        overdueBalance: '12500.00',
+        lateFeeType: 'PERCENT',
+        lateFeeValue: null,
+      }).toString(),
     ).toBe('0');
   });
 
   it('charges nothing on a settled invoice that merely passed its due date', () => {
     expect(
-      lateFee({ overdueBalance: '0.00', lateFeeType: 'FLAT', lateFeeValue: 200 }).toString(),
+      lateFee({
+        overdueBalance: '0.00',
+        lateFeeType: 'FLAT',
+        lateFeeValue: 200,
+      }).toString(),
     ).toBe('0');
     expect(
-      lateFee({ overdueBalance: '-50.00', lateFeeType: 'PERCENT', lateFeeValue: 2 }).toString(),
+      lateFee({
+        overdueBalance: '-50.00',
+        lateFeeType: 'PERCENT',
+        lateFeeValue: 2,
+      }).toString(),
     ).toBe('0');
   });
 
   it('rounds a percentage fee to centavos', () => {
     expect(
-      lateFee({ overdueBalance: '7127.00', lateFeeType: 'PERCENT', lateFeeValue: '1.5' }).toString(),
+      lateFee({
+        overdueBalance: '7127.00',
+        lateFeeType: 'PERCENT',
+        lateFeeValue: '1.5',
+      }).toString(),
     ).toBe('106.91');
   });
 });

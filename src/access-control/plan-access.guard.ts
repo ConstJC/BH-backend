@@ -23,11 +23,9 @@ export class PlanAccessGuard implements CanActivate {
       REQUIRE_MENU_KEY,
       [context.getHandler(), context.getClass()],
     );
-    const requiredPermission =
-      this.reflector.getAllAndOverride<string | undefined>(
-        REQUIRE_PERMISSION_KEY,
-        [context.getHandler(), context.getClass()],
-      );
+    const requiredPermission = this.reflector.getAllAndOverride<
+      string | undefined
+    >(REQUIRE_PERMISSION_KEY, [context.getHandler(), context.getClass()]);
 
     if (!requiredMenu && !requiredPermission) {
       return true;
@@ -45,7 +43,9 @@ export class PlanAccessGuard implements CanActivate {
     }
 
     const propertyGroupId =
-      await this.accessControlService.resolvePropertyGroupIdFromRequest(request);
+      await this.accessControlService.resolvePropertyGroupIdFromRequest(
+        request,
+      );
 
     if (!propertyGroupId) {
       throw new ForbiddenException({
@@ -61,11 +61,10 @@ export class PlanAccessGuard implements CanActivate {
       });
     }
 
-    let access: Awaited<
-      ReturnType<AccessControlService['getAccessContext']>
-    >;
+    let access: Awaited<ReturnType<AccessControlService['getAccessContext']>>;
     try {
-      access = await this.accessControlService.getAccessContext(propertyGroupId);
+      access =
+        await this.accessControlService.getAccessContext(propertyGroupId);
     } catch {
       throw new ForbiddenException({
         error: {

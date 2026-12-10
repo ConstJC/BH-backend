@@ -114,7 +114,12 @@ export class PropertyGroupsController {
     @CurrentUser() user: JwtPayload,
     @Body() dto: UpdateMemberRoleDto,
   ) {
-    return this.propertyGroupsService.updateMemberRole(pgId, mId, user.sub, dto);
+    return this.propertyGroupsService.updateMemberRole(
+      pgId,
+      mId,
+      user.sub,
+      dto,
+    );
   }
 
   @Delete(':pgId/members/:mId')

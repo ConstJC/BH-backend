@@ -16,7 +16,10 @@ export const propertyImageMulterOptions = {
       file: Express.Multer.File,
       callback: (error: Error | null, filename: string) => void,
     ) => {
-      callback(null, `${randomUUID()}${extname(file.originalname).toLowerCase()}`);
+      callback(
+        null,
+        `${randomUUID()}${extname(file.originalname).toLowerCase()}`,
+      );
     },
   }),
   fileFilter: (

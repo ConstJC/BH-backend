@@ -7,7 +7,9 @@ import { IsOptional, IsString, MaxLength } from 'class-validator';
  * balance if it does not. v2.1 accepted a disposition here and discarded it.
  */
 export class CloseLeaseDto {
-  @ApiPropertyOptional({ description: 'Optional note recorded on the audit trail.' })
+  @ApiPropertyOptional({
+    description: 'Optional note recorded on the audit trail.',
+  })
   @IsOptional()
   @IsString()
   @MaxLength(1000)

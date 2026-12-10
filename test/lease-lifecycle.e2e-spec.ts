@@ -11,7 +11,10 @@ import { BillingRunService } from '../src/billing/billing-run.service';
 import { PaymentsService } from '../src/payments/payments.service';
 import { DepositsService } from '../src/deposits/deposits.service';
 import { InvoiceAssemblyService } from '../src/billing/invoice-assembly.service';
-import { runAsSystem, runInOrgScope } from '../src/common/scope/org-scope.context';
+import {
+  runAsSystem,
+  runInOrgScope,
+} from '../src/common/scope/org-scope.context';
 import {
   createOrgGraph,
   destroyOrgGraph,
@@ -37,7 +40,8 @@ describe('lease lifecycle (services + database)', () => {
   let assembly: InvoiceAssemblyService;
   let org: OrgGraph;
 
-  const inOrg = <T>(fn: () => Promise<T>) => runInOrgScope(org.propertyGroupId, fn);
+  const inOrg = <T>(fn: () => Promise<T>) =>
+    runInOrgScope(org.propertyGroupId, fn);
   const day = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
 
   beforeAll(async () => {
@@ -141,7 +145,7 @@ describe('lease lifecycle (services + database)', () => {
       ).rejects.toThrow(/must not name a bed slot/);
     });
 
-    it("rejects a slot belonging to a different unit", async () => {
+    it('rejects a slot belonging to a different unit', async () => {
       // The database trigger also catches this; the service produces a clearer
       // message first. Without either, the lease would satisfy the per-slot
       // index while double-booking the bed it actually occupies.
@@ -231,7 +235,9 @@ describe('lease lifecycle (services + database)', () => {
       ]);
       // This is what lets a lease be signed today for a move-in next month.
       expect(
-        committed.invoices.flatMap((i) => i.lines).some((l) => l.lineType === 'RENT'),
+        committed.invoices
+          .flatMap((i) => i.lines)
+          .some((l) => l.lineType === 'RENT'),
       ).toBe(false);
 
       const slotAfter = await inOrg(() =>
@@ -257,22 +263,26 @@ describe('lease lifecycle (services + database)', () => {
       );
 
       const results = await Promise.allSettled([
-        inOrg(() => leases.commit(org.propertyGroupId, first.id, org.userId, {})),
-        inOrg(() => leases.commit(org.propertyGroupId, second.id, org.userId, {})),
+        inOrg(() =>
+          leases.commit(org.propertyGroupId, first.id, org.userId, {}),
+        ),
+        inOrg(() =>
+          leases.commit(org.propertyGroupId, second.id, org.userId, {}),
+        ),
       ]);
 
       const fulfilled = results.filter((r) => r.status === 'fulfilled');
       const rejected = results.filter((r) => r.status === 'rejected');
       expect(fulfilled).toHaveLength(1);
       expect(rejected).toHaveLength(1);
-      expect((rejected[0] as PromiseRejectedResult).reason).toBeInstanceOf(
-        ConflictException,
-      );
+      expect(rejected[0].reason).toBeInstanceOf(ConflictException);
     });
 
     it('refuses a second commit once the bed is held', async () => {
       const { lease, slot } = await draftOnFreeSlot();
-      await inOrg(() => leases.commit(org.propertyGroupId, lease.id, org.userId, {}));
+      await inOrg(() =>
+        leases.commit(org.propertyGroupId, lease.id, org.userId, {}),
+      );
 
       const rival = await newTenant();
       const second = await inOrg(() =>
@@ -287,7 +297,9 @@ describe('lease lifecycle (services + database)', () => {
       );
 
       await expect(
-        inOrg(() => leases.commit(org.propertyGroupId, second.id, org.userId, {})),
+        inOrg(() =>
+          leases.commit(org.propertyGroupId, second.id, org.userId, {}),
+        ),
       ).rejects.toThrow(ConflictException);
     });
   });
@@ -295,7 +307,9 @@ describe('lease lifecycle (services + database)', () => {
   describe('activate', () => {
     it('seeds the rent schedule and prorates the first invoice', async () => {
       const { lease } = await draftOnFreeSlot();
-      await inOrg(() => leases.commit(org.propertyGroupId, lease.id, org.userId, {}));
+      await inOrg(() =>
+        leases.commit(org.propertyGroupId, lease.id, org.userId, {}),
+      );
       const active = await inOrg(() =>
         leases.activate(org.propertyGroupId, lease.id, org.userId, {
           activatedOn: '2026-11-15',
@@ -317,9 +331,44 @@ describe('lease lifecycle (services + database)', () => {
       expect(draft?.periodStart.toISOString().slice(0, 10)).toBe('2026-11-01');
     });
 
+    it('refuses to activate before the lease has started', async () => {
+      // Activation sets moveInDate, which drives proration. Letting it land
+      // before startDate bills rent for a day the tenancy did not exist —
+      // which is exactly what a UTC-derived "today" did in Manila.
+      const { lease } = await draftOnFreeSlot();
+      await inOrg(() =>
+        leases.commit(org.propertyGroupId, lease.id, org.userId, {}),
+      );
+      await expect(
+        inOrg(() =>
+          leases.activate(org.propertyGroupId, lease.id, org.userId, {
+            activatedOn: '2026-10-31',
+          }),
+        ),
+      ).rejects.toMatchObject({
+        response: { code: 'ACTIVATION_BEFORE_START' },
+      });
+    });
+
+    it('activates on the start date itself', async () => {
+      const { lease } = await draftOnFreeSlot({ moveInDate: '2026-11-01' });
+      await inOrg(() =>
+        leases.commit(org.propertyGroupId, lease.id, org.userId, {}),
+      );
+      const active = await inOrg(() =>
+        leases.activate(org.propertyGroupId, lease.id, org.userId, {
+          activatedOn: '2026-11-01',
+        }),
+      );
+      expect(active.status).toBe('ACTIVE');
+      expect(active.moveInDate.toISOString().slice(0, 10)).toBe('2026-11-01');
+    });
+
     it('bills a full month when move-in lands on the billing anchor', async () => {
       const { lease } = await draftOnFreeSlot({ moveInDate: '2026-11-01' });
-      await inOrg(() => leases.commit(org.propertyGroupId, lease.id, org.userId, {}));
+      await inOrg(() =>
+        leases.commit(org.propertyGroupId, lease.id, org.userId, {}),
+      );
       const active = await inOrg(() =>
         leases.activate(org.propertyGroupId, lease.id, org.userId, {
           activatedOn: '2026-11-01',
@@ -335,7 +384,9 @@ describe('lease lifecycle (services + database)', () => {
   describe('rent schedule', () => {
     it('closes the old row rather than rewriting billed history', async () => {
       const { lease } = await draftOnFreeSlot();
-      await inOrg(() => leases.commit(org.propertyGroupId, lease.id, org.userId, {}));
+      await inOrg(() =>
+        leases.commit(org.propertyGroupId, lease.id, org.userId, {}),
+      );
       await inOrg(() =>
         leases.activate(org.propertyGroupId, lease.id, org.userId, {
           activatedOn: '2026-11-01',
@@ -354,14 +405,18 @@ describe('lease lifecycle (services + database)', () => {
       expect(schedule).toHaveLength(2);
       const [first, second] = schedule;
       expect(Number(first.rentAmount)).toBe(3300);
-      expect(first.effectiveUntil?.toISOString().slice(0, 10)).toBe('2026-12-31');
+      expect(first.effectiveUntil?.toISOString().slice(0, 10)).toBe(
+        '2026-12-31',
+      );
       expect(Number(second.rentAmount)).toBe(3600);
       expect(second.effectiveUntil).toBeNull();
     });
 
     it('refuses to edit rentAmount directly on a committed lease', async () => {
       const { lease } = await draftOnFreeSlot();
-      await inOrg(() => leases.commit(org.propertyGroupId, lease.id, org.userId, {}));
+      await inOrg(() =>
+        leases.commit(org.propertyGroupId, lease.id, org.userId, {}),
+      );
       await expect(
         inOrg(() => leases.update(lease.id, org.userId, { rentAmount: 9999 })),
       ).rejects.toThrow(/rent-schedule/);
@@ -371,7 +426,9 @@ describe('lease lifecycle (services + database)', () => {
   describe('billing run', () => {
     it('is idempotent: a second pass creates nothing', async () => {
       const { lease } = await draftOnFreeSlot({ moveInDate: '2026-11-01' });
-      await inOrg(() => leases.commit(org.propertyGroupId, lease.id, org.userId, {}));
+      await inOrg(() =>
+        leases.commit(org.propertyGroupId, lease.id, org.userId, {}),
+      );
       await inOrg(() =>
         leases.activate(org.propertyGroupId, lease.id, org.userId, {
           activatedOn: '2026-11-01',
@@ -393,7 +450,9 @@ describe('lease lifecycle (services + database)', () => {
 
     it('backfills every missed period instead of skipping to today', async () => {
       const { lease } = await draftOnFreeSlot({ moveInDate: '2026-11-01' });
-      await inOrg(() => leases.commit(org.propertyGroupId, lease.id, org.userId, {}));
+      await inOrg(() =>
+        leases.commit(org.propertyGroupId, lease.id, org.userId, {}),
+      );
       await inOrg(() =>
         leases.activate(org.propertyGroupId, lease.id, org.userId, {
           activatedOn: '2026-11-01',
@@ -426,7 +485,9 @@ describe('lease lifecycle (services + database)', () => {
         moveInDate: '2026-11-01',
         endDate: '2026-12-31',
       });
-      await inOrg(() => leases.commit(org.propertyGroupId, lease.id, org.userId, {}));
+      await inOrg(() =>
+        leases.commit(org.propertyGroupId, lease.id, org.userId, {}),
+      );
       await inOrg(() =>
         leases.activate(org.propertyGroupId, lease.id, org.userId, {
           activatedOn: '2026-11-01',
@@ -450,7 +511,9 @@ describe('lease lifecycle (services + database)', () => {
 
     it('marks an unpaid invoice overdue after due plus grace, once', async () => {
       const { lease } = await draftOnFreeSlot({ moveInDate: '2026-11-01' });
-      await inOrg(() => leases.commit(org.propertyGroupId, lease.id, org.userId, {}));
+      await inOrg(() =>
+        leases.commit(org.propertyGroupId, lease.id, org.userId, {}),
+      );
       await inOrg(() =>
         leases.activate(org.propertyGroupId, lease.id, org.userId, {
           activatedOn: '2026-11-01',
@@ -518,10 +581,15 @@ describe('lease lifecycle (services + database)', () => {
       );
       await expect(
         inOrg(() =>
-          invoices.credit(org.propertyGroupId, committed.invoices[0].id, org.userId, {
-            amount: 999_999,
-            reason: 'Too much',
-          }),
+          invoices.credit(
+            org.propertyGroupId,
+            committed.invoices[0].id,
+            org.userId,
+            {
+              amount: 999_999,
+              reason: 'Too much',
+            },
+          ),
         ),
       ).rejects.toThrow(UnprocessableEntityException);
     });
@@ -661,10 +729,14 @@ describe('lease lifecycle (services + database)', () => {
           method: 'GCASH',
         } as never),
       );
-      expect((await inOrg(() => invoices.findOne(invoice.id))).status).toBe('PAID');
+      expect((await inOrg(() => invoices.findOne(invoice.id))).status).toBe(
+        'PAID',
+      );
 
       const refunded = await inOrg(() =>
-        payments.refund(payment.id, org.userId, { reason: 'Duplicate transfer' }),
+        payments.refund(payment.id, org.userId, {
+          reason: 'Duplicate transfer',
+        }),
       );
       expect(refunded.status).toBe('REFUNDED');
       expect(refunded.allocations).toHaveLength(0);
@@ -686,9 +758,9 @@ describe('lease lifecycle (services + database)', () => {
           activatedOn: '2026-11-15',
         }),
       );
-      const rentDraft = (await inOrg(() => leases.findOne(lease.id))).invoices.find(
-        (i) => i.status === 'DRAFT',
-      )!;
+      const rentDraft = (
+        await inOrg(() => leases.findOne(lease.id))
+      ).invoices.find((i) => i.status === 'DRAFT')!;
       const rentInvoice = await inOrg(() =>
         invoices.issue(rentDraft.id, org.userId),
       );
@@ -719,7 +791,9 @@ describe('lease lifecycle (services + database)', () => {
   describe('deposits and the close gate', () => {
     const endedLease = async () => {
       const { lease } = await draftOnFreeSlot({ moveInDate: '2026-11-01' });
-      await inOrg(() => leases.commit(org.propertyGroupId, lease.id, org.userId, {}));
+      await inOrg(() =>
+        leases.commit(org.propertyGroupId, lease.id, org.userId, {}),
+      );
       await inOrg(() =>
         leases.activate(org.propertyGroupId, lease.id, org.userId, {
           activatedOn: '2026-11-01',
@@ -848,7 +922,9 @@ describe('lease lifecycle (services + database)', () => {
   describe('terminate, cancel and renew', () => {
     it('prorates the final period and adds a termination fee', async () => {
       const { lease } = await draftOnFreeSlot({ moveInDate: '2026-11-01' });
-      await inOrg(() => leases.commit(org.propertyGroupId, lease.id, org.userId, {}));
+      await inOrg(() =>
+        leases.commit(org.propertyGroupId, lease.id, org.userId, {}),
+      );
       await inOrg(() =>
         leases.activate(org.propertyGroupId, lease.id, org.userId, {
           activatedOn: '2026-11-01',
@@ -865,7 +941,9 @@ describe('lease lifecycle (services + database)', () => {
 
       expect(terminated.status).toBe('TERMINATED');
       expect(terminated.terminationReason).toBe('BREACH');
-      expect(terminated.moveOutDate?.toISOString().slice(0, 10)).toBe('2026-11-15');
+      expect(terminated.moveOutDate?.toISOString().slice(0, 10)).toBe(
+        '2026-11-15',
+      );
 
       const lines = terminated.invoices.flatMap((i) => i.lines);
       const fee = lines.find((l) => l.lineType === 'TERMINATION_FEE');
@@ -878,7 +956,9 @@ describe('lease lifecycle (services + database)', () => {
 
     it('cancels before move-in, releases the bed and voids the invoice', async () => {
       const { lease, slot } = await draftOnFreeSlot();
-      await inOrg(() => leases.commit(org.propertyGroupId, lease.id, org.userId, {}));
+      await inOrg(() =>
+        leases.commit(org.propertyGroupId, lease.id, org.userId, {}),
+      );
 
       const cancelled = await inOrg(() =>
         leases.cancel(lease.id, org.userId, { reason: 'Tenant withdrew' }),
@@ -894,7 +974,9 @@ describe('lease lifecycle (services + database)', () => {
 
     it('renews by carrying the deposit forward rather than re-collecting', async () => {
       const { lease } = await draftOnFreeSlot({ moveInDate: '2026-11-01' });
-      await inOrg(() => leases.commit(org.propertyGroupId, lease.id, org.userId, {}));
+      await inOrg(() =>
+        leases.commit(org.propertyGroupId, lease.id, org.userId, {}),
+      );
       await inOrg(() =>
         leases.activate(org.propertyGroupId, lease.id, org.userId, {
           activatedOn: '2026-11-01',
@@ -923,13 +1005,17 @@ describe('lease lifecycle (services + database)', () => {
       const predecessor = await inOrg(() => leases.findOne(lease.id));
       expect(predecessor.depositBalance).toBe(0);
       expect(
-        predecessor.depositLedger.some((e) => e.entryType === 'CARRIED_FORWARD'),
+        predecessor.depositLedger.some(
+          (e) => e.entryType === 'CARRIED_FORWARD',
+        ),
       ).toBe(true);
     });
 
     it('refuses to renew the same lease twice', async () => {
       const { lease } = await draftOnFreeSlot({ moveInDate: '2026-11-01' });
-      await inOrg(() => leases.commit(org.propertyGroupId, lease.id, org.userId, {}));
+      await inOrg(() =>
+        leases.commit(org.propertyGroupId, lease.id, org.userId, {}),
+      );
       await inOrg(() =>
         leases.activate(org.propertyGroupId, lease.id, org.userId, {
           activatedOn: '2026-11-01',
@@ -954,9 +1040,13 @@ describe('lease lifecycle (services + database)', () => {
     it('rejects a stale write rather than clobbering a concurrent edit', async () => {
       const { lease } = await draftOnFreeSlot();
       // Two commits from the same read: the second sees a bumped version.
-      await inOrg(() => leases.commit(org.propertyGroupId, lease.id, org.userId, {}));
+      await inOrg(() =>
+        leases.commit(org.propertyGroupId, lease.id, org.userId, {}),
+      );
       await expect(
-        inOrg(() => leases.commit(org.propertyGroupId, lease.id, org.userId, {})),
+        inOrg(() =>
+          leases.commit(org.propertyGroupId, lease.id, org.userId, {}),
+        ),
       ).rejects.toThrow(ConflictException);
     });
   });

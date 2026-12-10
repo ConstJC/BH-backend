@@ -192,9 +192,7 @@ export class TenantsService {
     const { page = 1, limit = 20 } = pagination;
     const skip = (page - 1) * limit;
 
-    const where = status
-      ? { status: status as TenantStatus }
-      : {};
+    const where = status ? { status: status as TenantStatus } : {};
 
     const [total, tenants] = await Promise.all([
       this.prisma.tenant.count({ where }),
@@ -317,7 +315,6 @@ export class TenantsService {
       where: {
         id: tenantId,
         deletedAt: null,
-
       },
     });
     if (!tenant) {
@@ -348,7 +345,6 @@ export class TenantsService {
       where: {
         id: tenantId,
         deletedAt: null,
-
       },
     });
     if (!tenant) {

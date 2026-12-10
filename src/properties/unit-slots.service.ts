@@ -33,7 +33,9 @@ export class UnitSlotsService {
       orderBy: { slotLabel: 'asc' },
       include: {
         leases: {
-          where: { status: { in: [LeaseStatus.PENDING_MOVE_IN, LeaseStatus.ACTIVE] } },
+          where: {
+            status: { in: [LeaseStatus.PENDING_MOVE_IN, LeaseStatus.ACTIVE] },
+          },
           take: 1,
           select: {
             id: true,
@@ -136,7 +138,11 @@ export class UnitSlotsService {
 
     // OCCUPIED and RESERVED are derived from the lease that holds the bed, so
     // they are not settable — only maintenance is a manual decision.
-    if (dto.status && dto.status !== 'AVAILABLE' && dto.status !== 'MAINTENANCE') {
+    if (
+      dto.status &&
+      dto.status !== 'AVAILABLE' &&
+      dto.status !== 'MAINTENANCE'
+    ) {
       throw new BadRequestException(
         'Only AVAILABLE and MAINTENANCE can be set directly. OCCUPIED and ' +
           'RESERVED follow from the lease that holds the slot.',
@@ -163,7 +169,9 @@ export class UnitSlotsService {
         where: { id: slotId },
         data: {
           ...(dto.slotLabel != null && { slotLabel: dto.slotLabel.trim() }),
-          ...(dto.monthlyRent !== undefined && { monthlyRent: dto.monthlyRent }),
+          ...(dto.monthlyRent !== undefined && {
+            monthlyRent: dto.monthlyRent,
+          }),
           ...(dto.status != null && { status: dto.status }),
           ...(dto.isListedPublicly != null && {
             isListedPublicly: dto.isListedPublicly,

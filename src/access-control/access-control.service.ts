@@ -115,7 +115,10 @@ export class AccessControlService {
     const routePath =
       typeof request.route?.path === 'string' ? request.route.path : '';
 
-    if (typeof params.id === 'string' && routePath.startsWith('property-groups/:id')) {
+    if (
+      typeof params.id === 'string' &&
+      routePath.startsWith('property-groups/:id')
+    ) {
       return params.id;
     }
 

@@ -516,9 +516,8 @@ export class PropertyGroupsService {
         .then((rows) => rows.length),
     ]);
 
-    const access = await this.accessControlService.getAccessContext(
-      propertyGroupId,
-    );
+    const access =
+      await this.accessControlService.getAccessContext(propertyGroupId);
 
     return {
       status: sub.status,
@@ -617,15 +616,19 @@ export class PropertyGroupsService {
     const totalUnits = countOf(unitsByStatus, () => true);
     // A slotted unit with some beds taken is occupied inventory, which is why
     // PARTIALLY_OCCUPIED belongs on this side of the occupancy ratio.
-    const occupiedUnits = countOf(unitsByStatus, (row) =>
-      row.status === 'OCCUPIED' || row.status === 'PARTIALLY_OCCUPIED',
+    const occupiedUnits = countOf(
+      unitsByStatus,
+      (row) => row.status === 'OCCUPIED' || row.status === 'PARTIALLY_OCCUPIED',
     );
 
     return {
       totalProperties,
       totalUnits,
       occupiedUnits,
-      availableUnits: countOf(unitsByStatus, (row) => row.status === 'AVAILABLE'),
+      availableUnits: countOf(
+        unitsByStatus,
+        (row) => row.status === 'AVAILABLE',
+      ),
       reservedUnits: countOf(unitsByStatus, (row) => row.status === 'RESERVED'),
       totalTenants: countOf(tenantsByStatus, () => true),
       activeTenants: countOf(tenantsByStatus, (row) => row.status === 'ACTIVE'),

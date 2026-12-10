@@ -6,7 +6,10 @@ import { LeasesService } from '../src/leases/leases.service';
 import { InvoicesService } from '../src/billing/invoices.service';
 import { PaymentsService } from '../src/payments/payments.service';
 import { DepositsService } from '../src/deposits/deposits.service';
-import { runAsSystem, runInOrgScope } from '../src/common/scope/org-scope.context';
+import {
+  runAsSystem,
+  runInOrgScope,
+} from '../src/common/scope/org-scope.context';
 import {
   createOrgGraph,
   destroyOrgGraph,
@@ -30,7 +33,8 @@ describe('invoicing and payment reads', () => {
   let deposits: DepositsService;
   let org: OrgGraph;
 
-  const inOrg = <T>(fn: () => Promise<T>) => runInOrgScope(org.propertyGroupId, fn);
+  const inOrg = <T>(fn: () => Promise<T>) =>
+    runInOrgScope(org.propertyGroupId, fn);
 
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({
@@ -132,9 +136,9 @@ describe('invoicing and payment reads', () => {
     });
 
     it('404s for an invoice that does not exist', async () => {
-      await expect(inOrg(() => invoices.findOne('no-such-invoice'))).rejects.toThrow(
-        NotFoundException,
-      );
+      await expect(
+        inOrg(() => invoices.findOne('no-such-invoice')),
+      ).rejects.toThrow(NotFoundException);
     });
   });
 
@@ -183,16 +187,18 @@ describe('invoicing and payment reads', () => {
     it('refuses to issue an invoice with no lines', async () => {
       // A DRAFT lease has no rent schedule, so assembly contributes nothing
       // and the invoice is genuinely empty.
-      const tenant = await runAsSystem('test: tenant for an empty invoice', () =>
-        prisma.tenant.create({
-          data: {
-            propertyGroupId: org.propertyGroupId,
-            firstName: 'Empty',
-            lastName: 'Invoice',
-            phone: '09199999001',
-            email: `empty-${org.slug}@example.test`,
-          },
-        }),
+      const tenant = await runAsSystem(
+        'test: tenant for an empty invoice',
+        () =>
+          prisma.tenant.create({
+            data: {
+              propertyGroupId: org.propertyGroupId,
+              firstName: 'Empty',
+              lastName: 'Invoice',
+              phone: '09199999001',
+              email: `empty-${org.slug}@example.test`,
+            },
+          }),
       );
       const unstarted = await inOrg(() =>
         leases.create(org.propertyGroupId, org.userId, {
@@ -235,7 +241,10 @@ describe('invoicing and payment reads', () => {
       // reused rather than duplicated.
       const drafts = await inOrg(() =>
         prisma.invoice.count({
-          where: { leaseId: org.leaseId, periodStart: new Date('2027-07-01T00:00:00Z') },
+          where: {
+            leaseId: org.leaseId,
+            periodStart: new Date('2027-07-01T00:00:00Z'),
+          },
         }),
       );
       expect(drafts).toBe(1);
@@ -352,9 +361,9 @@ describe('invoicing and payment reads', () => {
     });
 
     it('404s for a payment that does not exist', async () => {
-      await expect(inOrg(() => payments.findOne('no-such-payment'))).rejects.toThrow(
-        NotFoundException,
-      );
+      await expect(
+        inOrg(() => payments.findOne('no-such-payment')),
+      ).rejects.toThrow(NotFoundException);
     });
   });
 
@@ -399,10 +408,14 @@ describe('invoicing and payment reads', () => {
 
     it('refuses to confirm a payment that is not awaiting review', async () => {
       await expect(
-        inOrg(() => payments.confirm(org.propertyGroupId, org.paymentId, org.userId)),
+        inOrg(() =>
+          payments.confirm(org.propertyGroupId, org.paymentId, org.userId),
+        ),
       ).rejects.toThrow(ConflictException);
       await expect(
-        inOrg(() => payments.reject(org.paymentId, org.userId, { reason: 'No' })),
+        inOrg(() =>
+          payments.reject(org.paymentId, org.userId, { reason: 'No' }),
+        ),
       ).rejects.toThrow(ConflictException);
     });
 
@@ -434,7 +447,9 @@ describe('invoicing and payment reads', () => {
           _sum: { balance: true },
         }),
       );
-      expect(row?.invoiceSummary.outstanding).toBe(Number(live._sum.balance ?? 0));
+      expect(row?.invoiceSummary.outstanding).toBe(
+        Number(live._sum.balance ?? 0),
+      );
     });
 
     it('filters by status, unit, slot and tenant', async () => {
@@ -468,9 +483,9 @@ describe('invoicing and payment reads', () => {
     });
 
     it('404s for a lease that does not exist', async () => {
-      await expect(inOrg(() => leases.findOne('no-such-lease'))).rejects.toThrow(
-        NotFoundException,
-      );
+      await expect(
+        inOrg(() => leases.findOne('no-such-lease')),
+      ).rejects.toThrow(NotFoundException);
     });
   });
 
@@ -484,9 +499,9 @@ describe('invoicing and payment reads', () => {
     });
 
     it('404s for a lease that does not exist', async () => {
-      await expect(inOrg(() => deposits.getLedger('no-such-lease'))).rejects.toThrow(
-        NotFoundException,
-      );
+      await expect(
+        inOrg(() => deposits.getLedger('no-such-lease')),
+      ).rejects.toThrow(NotFoundException);
       await expect(
         inOrg(() =>
           deposits.addEntry('no-such-lease', org.userId, {

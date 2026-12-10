@@ -237,10 +237,18 @@ export async function createOrgGraph(
     });
 
     const slotA = await prisma.unitSlot.create({
-      data: { unitId: slottedUnit.id, propertyGroupId: pgId, slotLabel: 'Bed 1' },
+      data: {
+        unitId: slottedUnit.id,
+        propertyGroupId: pgId,
+        slotLabel: 'Bed 1',
+      },
     });
     const slotB = await prisma.unitSlot.create({
-      data: { unitId: slottedUnit.id, propertyGroupId: pgId, slotLabel: 'Bed 2' },
+      data: {
+        unitId: slottedUnit.id,
+        propertyGroupId: pgId,
+        slotLabel: 'Bed 2',
+      },
     });
 
     const tenant = await prisma.tenant.create({
@@ -397,7 +405,12 @@ export async function createOrgGraph(
         inspectedAt: day('2027-08-31'),
         inspectedBy: user.id,
         items: [
-          { area: 'Kitchen', condition: 'GOOD', damageNote: null, proposedDeduction: 0 },
+          {
+            area: 'Kitchen',
+            condition: 'GOOD',
+            damageNote: null,
+            proposedDeduction: 0,
+          },
         ],
         photoUrls: [`s3://renthub-test/${slug}/kitchen.jpg`],
       },
@@ -514,13 +527,16 @@ export async function createOrgGraph(
 
 /** Removes an org graph and its user. Hard deletes, since this is test data. */
 export async function destroyOrgGraph(prisma: PrismaService, graph: OrgGraph) {
-  await runAsSystem(`test fixture: tearing down org graph "${graph.slug}"`, async () => {
-    // property_groups cascades to every scoped table; audit_trail and
-    // notifications null out their org instead, so they go first.
-    await prisma.$executeRaw`DELETE FROM audit_trail WHERE "propertyGroupId" = ${graph.propertyGroupId}`;
-    await prisma.$executeRaw`DELETE FROM notifications WHERE "propertyGroupId" = ${graph.propertyGroupId}`;
-    await prisma.$executeRaw`DELETE FROM property_groups WHERE id = ${graph.propertyGroupId}`;
-    await prisma.$executeRaw`DELETE FROM subscription_plans WHERE id = ${graph.planId}`;
-    await prisma.$executeRaw`DELETE FROM users WHERE id IN (${graph.userId}, ${graph.adminUserId}, ${graph.tenantUserId})`;
-  });
+  await runAsSystem(
+    `test fixture: tearing down org graph "${graph.slug}"`,
+    async () => {
+      // property_groups cascades to every scoped table; audit_trail and
+      // notifications null out their org instead, so they go first.
+      await prisma.$executeRaw`DELETE FROM audit_trail WHERE "propertyGroupId" = ${graph.propertyGroupId}`;
+      await prisma.$executeRaw`DELETE FROM notifications WHERE "propertyGroupId" = ${graph.propertyGroupId}`;
+      await prisma.$executeRaw`DELETE FROM property_groups WHERE id = ${graph.propertyGroupId}`;
+      await prisma.$executeRaw`DELETE FROM subscription_plans WHERE id = ${graph.planId}`;
+      await prisma.$executeRaw`DELETE FROM users WHERE id IN (${graph.userId}, ${graph.adminUserId}, ${graph.tenantUserId})`;
+    },
+  );
 }

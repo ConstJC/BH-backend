@@ -61,6 +61,11 @@ export class AdminController {
     });
   }
 
+  @Get('users/:id/details')
+  async getUserDetails(@Param('id') id: string) {
+    return this.adminService.getUserDetails(id);
+  }
+
   @Patch('users/:id')
   async updateUser(
     @GetUser('id') currentUserId: string,
@@ -68,6 +73,14 @@ export class AdminController {
     @Body() dto: AdminUpdateUserDto,
   ) {
     return this.adminService.updateUser(currentUserId, id, dto);
+  }
+
+  @Post('users/:id/resend-invite')
+  async resendUserInvite(
+    @GetUser('id') currentUserId: string,
+    @Param('id') id: string,
+  ) {
+    return this.adminService.resendUserInvite(currentUserId, id);
   }
 
   @Post('users')

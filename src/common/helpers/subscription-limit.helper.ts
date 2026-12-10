@@ -1,5 +1,8 @@
 import { HttpException, HttpStatus } from '@nestjs/common';
-import type { PrismaClient, SubscriptionStatus } from '../../generated/prisma/client';
+import type {
+  PrismaClient,
+  SubscriptionStatus,
+} from '../../generated/prisma/client';
 
 /**
  * Plan-limit enforcement on resource creation.
@@ -31,7 +34,11 @@ export type LimitedResource =
  * PAST_DUE → GRACE (full access, no new resources) → SUSPENDED (read-only), so
  * GRACE blocks new resources but does not lock the landlord out of their data.
  */
-const CREATION_ALLOWED: SubscriptionStatus[] = ['TRIALING', 'ACTIVE', 'PAST_DUE'];
+const CREATION_ALLOWED: SubscriptionStatus[] = [
+  'TRIALING',
+  'ACTIVE',
+  'PAST_DUE',
+];
 
 export async function checkSubscriptionLimit(
   prisma: PrismaClient,
@@ -92,7 +99,10 @@ export async function checkSubscriptionLimit(
             resource: type,
             reason: 'OVER_LIMIT_AFTER_DOWNGRADE',
             plan: subscription.subscriptionPlan.planName,
-            upgradeTarget: await nextPlanUp(prisma, subscription.subscriptionPlan),
+            upgradeTarget: await nextPlanUp(
+              prisma,
+              subscription.subscriptionPlan,
+            ),
           },
         },
       },
@@ -156,7 +166,8 @@ async function countUsage(
           {
             error: {
               code: 'PLAN_LIMIT_CONFIG_ERROR',
-              message: 'propertyId is required for a unit-per-property limit check',
+              message:
+                'propertyId is required for a unit-per-property limit check',
             },
           },
           HttpStatus.INTERNAL_SERVER_ERROR,

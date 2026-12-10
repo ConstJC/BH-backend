@@ -28,7 +28,9 @@ import { MeService } from './me.service';
 // The guard is what reads @SystemScope; without it the decorator is inert.
 // MeService then narrows to the caller's own organization with runInOrgScope,
 // so the ambient system scope is only ever the starting point.
-@SystemScope('a portal route resolves its own tenant, not a :pgId from the path')
+@SystemScope(
+  'a portal route resolves its own tenant, not a :pgId from the path',
+)
 export class MeController {
   constructor(private readonly me: MeService) {}
 

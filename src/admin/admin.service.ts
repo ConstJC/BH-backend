@@ -1,7 +1,9 @@
 import {
   BadRequestException,
   Injectable,
+  Logger,
   NotFoundException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import {
@@ -12,8 +14,13 @@ import {
 } from '../generated/prisma/client';
 import { createAuditTrail } from '../common/helpers/audit.helper';
 import * as bcrypt from 'bcrypt';
+import * as crypto from 'crypto';
+import { MailService } from '../mail/mail.service';
+import { AUTH_CONSTANTS } from '../auth/constants/auth.constants';
 
 type Order = 'asc' | 'desc';
+
+const OWNER_INVITE_TTL_MS = 3 * 24 * 60 * 60 * 1000;
 
 function formatPgCode(pgNumber: number) {
   return `PG-${String(pgNumber).padStart(3, '0')}`;
@@ -35,9 +42,33 @@ function normalizeEmail(email: string) {
   return email.trim().toLowerCase();
 }
 
+type InviteFields = {
+  isActive: boolean;
+  resetPasswordToken: string | null;
+  resetPasswordExpires: Date | null;
+};
+
+/** A pending invite = inactive account that still holds a setup token. */
+function inviteState(u: InviteFields) {
+  if (u.isActive || !u.resetPasswordToken) {
+    return { inviteStatus: null, inviteExpiresAt: null };
+  }
+  const expired =
+    !u.resetPasswordExpires || u.resetPasswordExpires < new Date();
+  return {
+    inviteStatus: expired ? ('EXPIRED' as const) : ('PENDING' as const),
+    inviteExpiresAt: u.resetPasswordExpires?.toISOString() ?? null,
+  };
+}
+
 @Injectable()
 export class AdminService {
-  constructor(private prisma: PrismaService) {}
+  private readonly logger = new Logger(AdminService.name);
+
+  constructor(
+    private prisma: PrismaService,
+    private mailService: MailService,
+  ) {}
 
   private async createPropertyGroupForOwnerTx(
     tx: any,
@@ -128,7 +159,7 @@ export class AdminService {
       },
     });
 
-    await createAuditTrail(tx as any, {
+    await createAuditTrail(tx, {
       userId: params.actorUserId,
       action: AuditAction.INSERT,
       tableName: 'property_groups',
@@ -377,6 +408,8 @@ export class AdminService {
           isEmailVerified: true,
           phone: true,
           createdAt: true,
+          resetPasswordToken: true,
+          resetPasswordExpires: true,
         },
       }),
       this.prisma.user.count({ where }),
@@ -394,8 +427,13 @@ export class AdminService {
     }
 
     return {
-      data: users.map((u) => ({
+      data: users.map(({ resetPasswordToken, resetPasswordExpires, ...u }) => ({
         ...u,
+        ...inviteState({
+          isActive: u.isActive,
+          resetPasswordToken,
+          resetPasswordExpires,
+        }),
         createdAt: u.createdAt.toISOString(),
         lastLoginAt: null as string | null,
         _count: { propertyGroups: pgCountMap.get(u.id) ?? 0 },
@@ -529,7 +567,15 @@ export class AdminService {
   async updateUser(
     currentUserId: string,
     id: string,
-    data: { isActive?: boolean; userType?: UserType },
+    data: {
+      isActive?: boolean;
+      userType?: UserType;
+      role?: UserRole;
+      firstName?: string;
+      lastName?: string;
+      phone?: string;
+      email?: string;
+    },
   ) {
     if (id === currentUserId && data.isActive === false) {
       throw new BadRequestException('Cannot disable your own account');
@@ -540,6 +586,30 @@ export class AdminService {
     });
     if (!user) throw new NotFoundException('User not found');
 
+    if (
+      id === currentUserId &&
+      ((data.role && data.role !== user.role) ||
+        (data.userType && data.userType !== user.userType))
+    ) {
+      throw new BadRequestException('Cannot change your own role or user type');
+    }
+
+    const newEmail = data.email ? normalizeEmail(data.email) : undefined;
+    const emailChanged = !!newEmail && newEmail !== user.email;
+    if (emailChanged) {
+      // Changing a live account's login email is not an admin edit.
+      if (inviteState(user).inviteStatus === null) {
+        throw new BadRequestException(
+          'Email can only be changed while the invitation is still pending',
+        );
+      }
+      const taken = await this.prisma.user.findUnique({
+        where: { email: newEmail },
+        select: { id: true },
+      });
+      if (taken) throw new BadRequestException('Email already exists');
+    }
+
     const updated = await this.prisma.user.update({
       where: { id },
       data: {
@@ -547,6 +617,13 @@ export class AdminService {
           ? { isActive: data.isActive }
           : {}),
         ...(data.userType ? { userType: data.userType } : {}),
+        ...(data.role ? { role: data.role } : {}),
+        ...(data.firstName ? { firstName: data.firstName.trim() } : {}),
+        ...(data.lastName ? { lastName: data.lastName.trim() } : {}),
+        ...(data.phone !== undefined
+          ? { phone: data.phone.trim() || null }
+          : {}),
+        ...(emailChanged ? { email: newEmail } : {}),
       },
       select: {
         id: true,
@@ -559,12 +636,23 @@ export class AdminService {
         isEmailVerified: true,
         phone: true,
         createdAt: true,
+        resetPasswordToken: true,
+        resetPasswordExpires: true,
       },
     });
+
+    // The old link would still work for whoever has it, so reissue to the new address.
+    if (emailChanged) await this.issueInvite(updated.id);
 
     const propertyGroups = await this.prisma.propertyGroup.count({
       where: { deletedAt: null, createdBy: updated.id },
     });
+    const fresh = emailChanged
+      ? await this.prisma.user.findUniqueOrThrow({
+          where: { id },
+          select: { resetPasswordToken: true, resetPasswordExpires: true },
+        })
+      : updated;
 
     return {
       id: updated.id,
@@ -578,8 +666,238 @@ export class AdminService {
       phone: updated.phone,
       createdAt: updated.createdAt.toISOString(),
       lastLoginAt: null,
+      ...inviteState({ isActive: updated.isActive, ...fresh }),
       _count: { propertyGroups },
     };
+  }
+
+  async getUserDetails(id: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id, deletedAt: null },
+      select: {
+        id: true,
+        email: true,
+        firstName: true,
+        lastName: true,
+        role: true,
+        userType: true,
+        phone: true,
+        isActive: true,
+        isEmailVerified: true,
+        failedLoginAttempts: true,
+        lockedUntil: true,
+        createdAt: true,
+        updatedAt: true,
+        resetPasswordToken: true,
+        resetPasswordExpires: true,
+      },
+    });
+    if (!user) throw new NotFoundException('User not found');
+
+    // Groups the user owns or belongs to. Suspended groups are soft-deleted, so
+    // they are included and reported as SUSPENDED rather than hidden.
+    const groups = await this.prisma.propertyGroup.findMany({
+      where: {
+        // Present-but-undefined opts out of the scope extension's default
+        // `deletedAt: null` without filtering anything in Prisma.
+        deletedAt: undefined,
+        OR: [
+          { createdBy: id },
+          { members: { some: { userId: id, deletedAt: null } } },
+        ],
+      },
+      orderBy: { createdAt: 'asc' },
+      select: {
+        id: true,
+        pgNumber: true,
+        groupName: true,
+        createdBy: true,
+        deletedAt: true,
+        members: {
+          where: { userId: id, deletedAt: null },
+          take: 1,
+          select: {
+            acceptedAt: true,
+            role: { select: { code: true, name: true } },
+          },
+        },
+        subscriptions: {
+          where: { deletedAt: null },
+          orderBy: { createdAt: 'desc' },
+          take: 1,
+          select: {
+            status: true,
+            currentPeriodEnd: true,
+            subscriptionPlan: { select: { id: true, planName: true } },
+          },
+        },
+      },
+    });
+
+    // Access is granted by the group's subscription plan, not by the org role.
+    const planIds = [
+      ...new Set(
+        groups.flatMap((g) => g.subscriptions[0]?.subscriptionPlan.id ?? []),
+      ),
+    ];
+    const [menuRows, permissionRows] = planIds.length
+      ? await Promise.all([
+          this.prisma.subscriptionPlanMenu.findMany({
+            where: {
+              subscriptionPlanId: { in: planIds },
+              isEnabled: true,
+              deletedAt: null,
+              menu: { isActive: true, deletedAt: null },
+            },
+            orderBy: { menu: { sortOrder: 'asc' } },
+            select: {
+              subscriptionPlanId: true,
+              menu: { select: { code: true, label: true } },
+            },
+          }),
+          this.prisma.subscriptionPlanPermission.findMany({
+            where: {
+              subscriptionPlanId: { in: planIds },
+              isEnabled: true,
+              deletedAt: null,
+              permission: { isActive: true, deletedAt: null },
+            },
+            orderBy: [
+              { permission: { moduleCode: 'asc' } },
+              { permission: { action: 'asc' } },
+            ],
+            select: {
+              subscriptionPlanId: true,
+              permission: {
+                select: {
+                  code: true,
+                  moduleCode: true,
+                  action: true,
+                  description: true,
+                },
+              },
+            },
+          }),
+        ])
+      : [[], []];
+
+    return {
+      id: user.id,
+      email: user.email,
+      firstName: user.firstName,
+      lastName: user.lastName,
+      role: user.role,
+      userType: user.userType,
+      phone: user.phone,
+      isActive: user.isActive,
+      isEmailVerified: user.isEmailVerified,
+      failedLoginAttempts: user.failedLoginAttempts,
+      lockedUntil:
+        user.lockedUntil && user.lockedUntil > new Date()
+          ? user.lockedUntil.toISOString()
+          : null,
+      createdAt: user.createdAt.toISOString(),
+      updatedAt: user.updatedAt.toISOString(),
+      ...inviteState(user),
+      propertyGroups: groups.map((g) => {
+        const member = g.members[0];
+        const sub = g.subscriptions[0];
+        const planId = sub?.subscriptionPlan.id;
+        return {
+          id: g.id,
+          pgCode: formatPgCode(g.pgNumber),
+          groupName: g.groupName,
+          status: g.deletedAt ? 'SUSPENDED' : 'ACTIVE',
+          isOwner: g.createdBy === id,
+          orgRole: member?.role ?? null,
+          joinedAt: member?.acceptedAt?.toISOString() ?? null,
+          plan: sub
+            ? {
+                name: sub.subscriptionPlan.planName,
+                status: sub.status,
+                currentPeriodEnd: sub.currentPeriodEnd?.toISOString() ?? null,
+              }
+            : null,
+          menus: menuRows
+            .filter((r) => r.subscriptionPlanId === planId)
+            .map((r) => r.menu),
+          permissions: permissionRows
+            .filter((r) => r.subscriptionPlanId === planId)
+            .map((r) => r.permission),
+        };
+      }),
+    };
+  }
+
+  /** Rotates the setup token (invalidating any earlier link) and emails it. */
+  private async issueInvite(userId: string) {
+    const user = await this.prisma.user.findUniqueOrThrow({
+      where: { id: userId },
+      select: { email: true, firstName: true },
+    });
+    const setupToken = crypto
+      .randomBytes(AUTH_CONSTANTS.TOKEN.PASSWORD_RESET_LENGTH)
+      .toString('hex');
+    await this.prisma.user.update({
+      where: { id: userId },
+      data: {
+        resetPasswordToken: setupToken,
+        resetPasswordExpires: new Date(Date.now() + OWNER_INVITE_TTL_MS),
+      },
+    });
+    const group = await this.prisma.propertyGroup.findFirst({
+      where: {
+        deletedAt: null,
+        OR: [
+          { createdBy: userId },
+          { members: { some: { userId, deletedAt: null } } },
+        ],
+      },
+      select: { groupName: true },
+    });
+    try {
+      await this.mailService.sendPropertyGroupOwnerInvite({
+        email: user.email,
+        ownerFirstName: user.firstName,
+        propertyGroupName: group?.groupName,
+        setupToken,
+      });
+    } catch (error) {
+      this.logger.error(
+        `Invite email failed for ${user.email}`,
+        error as Error,
+      );
+      throw new ServiceUnavailableException(
+        'Could not send the invitation email. Check the mail settings and try again.',
+      );
+    }
+  }
+
+  async resendUserInvite(currentUserId: string, id: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id, deletedAt: null },
+      select: {
+        id: true,
+        isActive: true,
+        resetPasswordToken: true,
+        resetPasswordExpires: true,
+      },
+    });
+    if (!user) throw new NotFoundException('User not found');
+    if (inviteState(user).inviteStatus === null) {
+      throw new BadRequestException(
+        'This account has already completed setup; there is no pending invitation',
+      );
+    }
+    await this.issueInvite(id);
+    await createAuditTrail(this.prisma as any, {
+      userId: currentUserId,
+      action: AuditAction.UPDATE,
+      tableName: 'users',
+      recordId: id,
+      newValues: { inviteResent: true } as any,
+    });
+    return { message: 'Invitation email sent' };
   }
 
   async createPropertyGroup(
@@ -588,34 +906,56 @@ export class AdminService {
       groupName: string;
       currencyCode?: string;
       timezone?: string;
-      ownerUserId: string;
+      ownerFirstName: string;
+      ownerLastName: string;
+      ownerEmail: string;
     },
   ) {
-    const owner = await this.prisma.user.findUnique({
-      where: { id: data.ownerUserId },
-      select: {
-        id: true,
-        userType: true,
-        isActive: true,
-        deletedAt: true,
-      },
+    const email = normalizeEmail(data.ownerEmail);
+    const existing = await this.prisma.user.findUnique({
+      where: { email },
+      select: { id: true },
     });
+    if (existing) {
+      throw new BadRequestException('Email already exists');
+    }
 
-    if (!owner || owner.deletedAt) {
-      throw new NotFoundException('Landlord owner not found');
-    }
-    if (owner.userType !== UserType.LANDLORD) {
-      throw new BadRequestException(
-        'Selected owner must be a LANDLORD account',
-      );
-    }
-    if (!owner.isActive) {
-      throw new BadRequestException(
-        'Selected landlord owner account is inactive',
-      );
-    }
+    // Owner sets their own password via the emailed link; this one is never shared.
+    const passwordHash = await bcrypt.hash(
+      crypto.randomBytes(24).toString('base64url'),
+      AUTH_CONSTANTS.PASSWORD.SALT_ROUNDS,
+    );
+    const setupToken = crypto
+      .randomBytes(AUTH_CONSTANTS.TOKEN.PASSWORD_RESET_LENGTH)
+      .toString('hex');
+    const setupTokenExpires = new Date(Date.now() + OWNER_INVITE_TTL_MS);
 
     const group = await this.prisma.$transaction(async (tx) => {
+      // isActive stays false until the password is set (resetPassword flips it).
+      const owner = await tx.user.create({
+        data: {
+          email,
+          password: passwordHash,
+          firstName: data.ownerFirstName.trim(),
+          lastName: data.ownerLastName.trim(),
+          role: UserRole.USER,
+          userType: UserType.LANDLORD,
+          isActive: false,
+          isEmailVerified: true,
+          resetPasswordToken: setupToken,
+          resetPasswordExpires: setupTokenExpires,
+        },
+        select: { id: true },
+      });
+
+      await createAuditTrail(tx as any, {
+        userId: currentUserId,
+        action: AuditAction.INSERT,
+        tableName: 'users',
+        recordId: owner.id,
+        newValues: { email, userType: UserType.LANDLORD, invited: true } as any,
+      });
+
       return this.createPropertyGroupForOwnerTx(tx, {
         actorUserId: currentUserId,
         ownerUserId: owner.id,
@@ -624,6 +964,23 @@ export class AdminService {
         timezone: data.timezone,
       });
     });
+
+    // The group exists either way; a failed send is recoverable via "Forgot password".
+    let inviteEmailSent = true;
+    try {
+      await this.mailService.sendPropertyGroupOwnerInvite({
+        email,
+        ownerFirstName: data.ownerFirstName.trim(),
+        propertyGroupName: group.groupName,
+        setupToken,
+      });
+    } catch (error) {
+      inviteEmailSent = false;
+      this.logger.error(
+        `Owner invite email failed for ${email}`,
+        error as Error,
+      );
+    }
 
     const createdGroup = await this.prisma.propertyGroup.findUnique({
       where: { id: group.id },
@@ -674,7 +1031,7 @@ export class AdminService {
       throw new NotFoundException('Property group not found after creation');
     }
 
-    return this.mapPropertyGroupSummary(createdGroup);
+    return { ...this.mapPropertyGroupSummary(createdGroup), inviteEmailSent };
   }
 
   async getPropertyGroups(params: {
@@ -1159,7 +1516,10 @@ export class AdminService {
               isEnabled: true,
               menu: { deletedAt: null },
             },
-            orderBy: [{ menu: { sortOrder: 'asc' } }, { menu: { label: 'asc' } }],
+            orderBy: [
+              { menu: { sortOrder: 'asc' } },
+              { menu: { label: 'asc' } },
+            ],
             select: { menu: { select: { code: true } } },
           },
           planPermissions: {
@@ -1242,7 +1602,8 @@ export class AdminService {
 
     const shouldUpdateMenus = Array.isArray(data.menuCodes);
     const shouldUpdatePermissions = Array.isArray(data.permissionCodes);
-    const shouldBumpPolicyVersion = shouldUpdateMenus || shouldUpdatePermissions;
+    const shouldBumpPolicyVersion =
+      shouldUpdateMenus || shouldUpdatePermissions;
 
     const oldAccess = await this.listPlanEntitlements(id);
 
@@ -1351,10 +1712,9 @@ export class AdminService {
           maxTenants: plan.tenantLimit,
           menuCodes: nextMenuCodes,
           permissionCodes: nextPermissionCodes,
-          accessPolicyVersion:
-            shouldBumpPolicyVersion
-              ? existing.accessPolicyVersion + 1
-              : existing.accessPolicyVersion,
+          accessPolicyVersion: shouldBumpPolicyVersion
+            ? existing.accessPolicyVersion + 1
+            : existing.accessPolicyVersion,
         } as any,
       });
 

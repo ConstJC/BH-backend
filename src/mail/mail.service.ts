@@ -232,4 +232,42 @@ export class MailService {
       throw error;
     }
   }
+
+  async sendPropertyGroupOwnerInvite(params: {
+    email: string;
+    ownerFirstName: string;
+    propertyGroupName?: string;
+    setupToken: string;
+  }) {
+    const { email, ownerFirstName, propertyGroupName, setupToken } = params;
+    const frontendUrl =
+      this.configService.get<string>('app.frontendUrl') ||
+      this.configService.get<string>('app.url');
+    const setupLink = `${frontendUrl}/reset-password?token=${setupToken}`;
+
+    try {
+      await this.transporter.sendMail({
+        from: this.configService.get<string>('smtp.from'),
+        to: email,
+        subject: propertyGroupName
+          ? `Complete your account for ${propertyGroupName}`
+          : 'Complete your RentHub account',
+        html: `
+        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
+          <h2 style="color: #333;">Welcome ${ownerFirstName}!</h2>
+          <p>An account has been created for you on RentHub${propertyGroupName ? ` for <strong>${propertyGroupName}</strong>` : ''}.</p>
+          <p>Complete your account by setting a password:</p>
+          <a href="${setupLink}" style="background-color: #0f766e; color: white; padding: 10px 20px; text-decoration: none; border-radius: 5px; display: inline-block;">Set your password</a>
+          <p style="margin-top: 16px;">If the button does not work, copy and paste this link into your browser:</p>
+          <p style="word-break: break-all; color: #666;">${setupLink}</p>
+          <p>This link will expire in 3 days. If it expires, use "Forgot password" on the sign-in page.</p>
+        </div>
+      `,
+      });
+      this.logger.log(`Property-group owner invite sent to ${email}`);
+    } catch (error) {
+      this.logger.error(`Failed to send owner invite to ${email}:`, error);
+      throw error;
+    }
+  }
 }

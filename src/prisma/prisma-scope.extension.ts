@@ -1,9 +1,6 @@
-import { Prisma } from "../generated/prisma/client";
-import { currentScope } from "../common/scope/org-scope.context";
-import {
-  RELATION_MAP,
-  SOFT_DELETABLE_MODELS,
-} from "./relation-map.generated";
+import { Prisma } from '../generated/prisma/client';
+import { currentScope } from '../common/scope/org-scope.context';
+import { RELATION_MAP, SOFT_DELETABLE_MODELS } from './relation-map.generated';
 
 /**
  * How a model relates to organization scope.
@@ -15,7 +12,7 @@ import {
  *           the platform ones; writes only ever touch the org's own.
  * ROOT    — property_groups itself. Its `id` *is* the scope key.
  */
-type ScopeKind = "STRICT" | "SHARED" | "ROOT";
+type ScopeKind = 'STRICT' | 'SHARED' | 'ROOT';
 
 /**
  * Every model, classified. Anything absent is genuinely global (users, tokens,
@@ -26,32 +23,32 @@ type ScopeKind = "STRICT" | "SHARED" | "ROOT";
  * silent cross-org leak.
  */
 const SCOPE_CONFIG = {
-  PropertyGroup: "ROOT",
-  PropertyGroupMember: "STRICT",
-  Subscription: "STRICT",
-  SubscriptionInvoice: "STRICT",
-  Property: "STRICT",
-  Unit: "STRICT",
-  UnitSlot: "STRICT",
-  Tenant: "STRICT",
-  Lease: "STRICT",
-  LeaseRentSchedule: "STRICT",
-  LeaseDocument: "STRICT",
-  Invoice: "STRICT",
-  InvoiceLine: "STRICT",
-  Payment: "STRICT",
-  PaymentAllocation: "STRICT",
-  PaymentTransaction: "STRICT",
-  DepositLedger: "STRICT",
-  MoveOutInspection: "STRICT",
-  UnitAddon: "STRICT",
-  UtilityReading: "STRICT",
-  Inquiry: "STRICT",
-  AuditTrail: "STRICT",
-  InvoiceBalanceView: "STRICT",
-  UtilityReadingView: "STRICT",
-  UnitAddonCatalog: "SHARED",
-  Notification: "SHARED",
+  PropertyGroup: 'ROOT',
+  PropertyGroupMember: 'STRICT',
+  Subscription: 'STRICT',
+  SubscriptionInvoice: 'STRICT',
+  Property: 'STRICT',
+  Unit: 'STRICT',
+  UnitSlot: 'STRICT',
+  Tenant: 'STRICT',
+  Lease: 'STRICT',
+  LeaseRentSchedule: 'STRICT',
+  LeaseDocument: 'STRICT',
+  Invoice: 'STRICT',
+  InvoiceLine: 'STRICT',
+  Payment: 'STRICT',
+  PaymentAllocation: 'STRICT',
+  PaymentTransaction: 'STRICT',
+  DepositLedger: 'STRICT',
+  MoveOutInspection: 'STRICT',
+  UnitAddon: 'STRICT',
+  UtilityReading: 'STRICT',
+  Inquiry: 'STRICT',
+  AuditTrail: 'STRICT',
+  InvoiceBalanceView: 'STRICT',
+  UtilityReadingView: 'STRICT',
+  UnitAddonCatalog: 'SHARED',
+  Notification: 'SHARED',
 } satisfies Partial<Record<Prisma.ModelName, ScopeKind>>;
 
 /**
@@ -111,29 +108,36 @@ function filterNestedSoftDeletes(model: string, node: unknown): void {
 }
 
 const READ_OPERATIONS = new Set([
-  "findUnique",
-  "findUniqueOrThrow",
-  "findFirst",
-  "findFirstOrThrow",
-  "findMany",
-  "count",
-  "aggregate",
-  "groupBy",
+  'findUnique',
+  'findUniqueOrThrow',
+  'findFirst',
+  'findFirstOrThrow',
+  'findMany',
+  'count',
+  'aggregate',
+  'groupBy',
 ]);
 
 /** Operations whose `where` selects existing rows to change. */
 const MUTATING_WHERE_OPERATIONS = new Set([
-  "update",
-  "updateMany",
-  "delete",
-  "deleteMany",
-  "upsert",
+  'update',
+  'updateMany',
+  'delete',
+  'deleteMany',
+  'upsert',
 ]);
 
-const CREATE_OPERATIONS = new Set(["create", "createMany", "createManyAndReturn"]);
+const CREATE_OPERATIONS = new Set([
+  'create',
+  'createMany',
+  'createManyAndReturn',
+]);
 
 /** Views are read-only; a write to one is a bug, not a permission problem. */
-const VIEW_MODELS = new Set<string>(["InvoiceBalanceView", "UtilityReadingView"]);
+const VIEW_MODELS = new Set<string>([
+  'InvoiceBalanceView',
+  'UtilityReadingView',
+]);
 
 export class MissingOrgScopeError extends Error {
   constructor(model: string, operation: string) {
@@ -143,7 +147,7 @@ export class MissingOrgScopeError extends Error {
         `:pgId route parameter — or in runAsSystem('<reason>', ...) if it is ` +
         `deliberately cross-organization.`,
     );
-    this.name = "MissingOrgScopeError";
+    this.name = 'MissingOrgScopeError';
   }
 }
 
@@ -153,7 +157,7 @@ export class HardDeleteError extends Error {
       `${model}.${operation}() would hard-delete a soft-deletable row. Set ` +
         `deletedAt instead — see src/common/helpers/soft-delete.helper.ts.`,
     );
-    this.name = "HardDeleteError";
+    this.name = 'HardDeleteError';
   }
 }
 
@@ -185,9 +189,9 @@ function scopeWhere(
       : [];
 
   const predicate =
-    kind === "ROOT"
+    kind === 'ROOT'
       ? { id: propertyGroupId }
-      : kind === "SHARED" && allowShared
+      : kind === 'SHARED' && allowShared
         ? // Platform-wide rows (propertyGroupId IS NULL) are readable by every
           // org — the shared add-on catalog and platform notices.
           { OR: [{ propertyGroupId }, { propertyGroupId: null }] }
@@ -206,25 +210,28 @@ function scopeWhere(
  */
 export function orgScopeExtension() {
   return Prisma.defineExtension({
-    name: "renthub-org-scope",
+    name: 'renthub-org-scope',
     query: {
       $allModels: {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
         async $allOperations({ model, operation, args, query }: any) {
-          const kind = (SCOPE_CONFIG as Record<string, ScopeKind | undefined>)[model];
+          const kind = (SCOPE_CONFIG as Record<string, ScopeKind | undefined>)[
+            model
+          ];
           const softDeletable = SOFT_DELETABLE_MODELS.has(model);
           const isRead = READ_OPERATIONS.has(operation);
           const nextArgs: QueryArgs = { ...(args as QueryArgs) };
 
           if (
             softDeletable &&
-            (operation === "delete" || operation === "deleteMany")
+            (operation === 'delete' || operation === 'deleteMany')
           ) {
             throw new HardDeleteError(model, operation);
           }
 
           if (VIEW_MODELS.has(model) && !isRead) {
-            throw new Error(`${model} is a read-only view; ${operation}() is not allowed.`);
+            throw new Error(
+              `${model} is a read-only view; ${operation}() is not allowed.`,
+            );
           }
 
           // Exclude soft-deleted rows from every read, so no service has to
@@ -232,8 +239,8 @@ export function orgScopeExtension() {
           // wins, which is what lets an admin restore or audit deleted rows.
           if (isRead) {
             if (softDeletable) {
-              const where = (nextArgs.where ?? {}) as Record<string, unknown>;
-              if (!("deletedAt" in where)) {
+              const where = nextArgs.where ?? {};
+              if (!('deletedAt' in where)) {
                 nextArgs.where = { ...where, deletedAt: null };
               }
             }
@@ -249,7 +256,7 @@ export function orgScopeExtension() {
           if (!scope) {
             throw new MissingOrgScopeError(model, operation);
           }
-          if (scope.kind === "system") {
+          if (scope.kind === 'system') {
             return query(nextArgs);
           }
 
@@ -261,11 +268,11 @@ export function orgScopeExtension() {
             nextArgs.where = scopeWhere(nextArgs.where, kind, pgId, isRead);
           }
 
-          if (CREATE_OPERATIONS.has(operation) || operation === "upsert") {
+          if (CREATE_OPERATIONS.has(operation) || operation === 'upsert') {
             const stamp = (row: Record<string, unknown>) =>
-              kind === "ROOT" ? row : { ...row, propertyGroupId: pgId };
+              kind === 'ROOT' ? row : { ...row, propertyGroupId: pgId };
 
-            if (operation === "upsert") {
+            if (operation === 'upsert') {
               const upsertArgs = nextArgs as QueryArgs & {
                 create?: Record<string, unknown>;
               };
@@ -275,7 +282,7 @@ export function orgScopeExtension() {
             } else if (Array.isArray(nextArgs.data)) {
               nextArgs.data = nextArgs.data.map(stamp);
             } else if (nextArgs.data) {
-              nextArgs.data = stamp(nextArgs.data as Record<string, unknown>);
+              nextArgs.data = stamp(nextArgs.data);
             }
           }
 

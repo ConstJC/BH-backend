@@ -15,6 +15,7 @@ import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
 import { ForgotPasswordDto } from './dto/forgot-password.dto';
+import { ChangePasswordDto } from './dto/change-password.dto';
 import { ResetPasswordDto } from './dto/reset-password.dto';
 import { VerifyEmailDto } from './dto/verify-email.dto';
 import {
@@ -320,6 +321,46 @@ export class AuthService {
     await this.mailService.sendPasswordChanged(user.email, user.firstName);
 
     return { message: 'Password reset successfully' };
+  }
+
+  /**
+   * Signed-in password change. A wrong current password is a 400, not a 401:
+   * the frontend treats any 401 as an expired session and signs the user out.
+   * Every refresh token is revoked, so other devices must sign in again — the
+   * caller is expected to do the same.
+   */
+  async changePassword(
+    userId: string,
+    { currentPassword, newPassword }: ChangePasswordDto,
+  ): Promise<{ message: string }> {
+    const user = await this.prisma.user.findFirst({
+      where: { id: userId, isActive: true },
+    });
+    if (!user) {
+      throw new UnauthorizedException(AUTH_CONSTANTS.ERRORS.USER_NOT_FOUND);
+    }
+
+    if (!(await bcrypt.compare(currentPassword, user.password))) {
+      throw new BadRequestException(
+        AUTH_CONSTANTS.ERRORS.INCORRECT_CURRENT_PASSWORD,
+      );
+    }
+    if (currentPassword === newPassword) {
+      throw new BadRequestException(AUTH_CONSTANTS.ERRORS.PASSWORD_UNCHANGED);
+    }
+
+    const hashedPassword = await bcrypt.hash(
+      newPassword,
+      AUTH_CONSTANTS.PASSWORD.SALT_ROUNDS,
+    );
+    await this.prisma.user.update({
+      where: { id: user.id },
+      data: { password: hashedPassword },
+    });
+    await this.prisma.refreshToken.deleteMany({ where: { userId: user.id } });
+    await this.mailService.sendPasswordChanged(user.email, user.firstName);
+
+    return { message: 'Password changed successfully' };
   }
 
   private async generateTokens(user: {

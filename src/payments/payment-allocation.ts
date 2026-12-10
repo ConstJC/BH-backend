@@ -1,5 +1,11 @@
 import { InvoiceStatus, Prisma } from '../generated/prisma/client';
-import { add, min, type Money, money, subtract } from '../common/money/money.util';
+import {
+  add,
+  min,
+  type Money,
+  money,
+  subtract,
+} from '../common/money/money.util';
 
 /**
  * Allocating a payment across invoices.
@@ -29,7 +35,10 @@ export async function unallocatedAmount(
     where: { id: paymentId },
     select: { amount: true, allocations: { select: { amount: true } } },
   });
-  return subtract(payment.amount, add(...payment.allocations.map((a) => a.amount)));
+  return subtract(
+    payment.amount,
+    add(...payment.allocations.map((a) => a.amount)),
+  );
 }
 
 /**
@@ -50,7 +59,11 @@ export async function planOldestFirst(
     where: {
       leaseId,
       status: {
-        in: [InvoiceStatus.ISSUED, InvoiceStatus.PARTIAL, InvoiceStatus.OVERDUE],
+        in: [
+          InvoiceStatus.ISSUED,
+          InvoiceStatus.PARTIAL,
+          InvoiceStatus.OVERDUE,
+        ],
       },
     },
     orderBy: [{ periodStart: 'asc' }, { id: 'asc' }],

@@ -10,6 +10,7 @@ import { AuthModule } from './auth/auth.module';
 import { UsersModule } from './users/users.module';
 import { MailModule } from './mail/mail.module';
 import { AccessControlModule } from './access-control/access-control.module';
+import { AdminSettingsModule } from './admin-settings/admin-settings.module';
 import { PropertyGroupsModule } from './property-groups/property-groups.module';
 import { PropertiesModule } from './properties/properties.module';
 import { TenantsModule } from './tenants/tenants.module';
@@ -19,6 +20,7 @@ import { DepositsModule } from './deposits/deposits.module';
 import { PaymentsModule } from './payments/payments.module';
 import { MeModule } from './me/me.module';
 import { AdminModule } from './admin/admin.module';
+import { AddonsModule } from './addons/addons.module';
 import configuration from './config/configuration';
 
 @Module({
@@ -41,11 +43,9 @@ import configuration from './config/configuration';
     // AccessControlModule was built but never imported, so the entitlement
     // catalog it serves was unreachable.
     AccessControlModule,
-    // AdminSettingsModule is deliberately NOT imported. All fifteen of its
-    // service methods throw NotImplementedException, and Gate 1 forbids
-    // registering a route that does — a 501 is worse than an absent route,
-    // because it looks implemented. Phase 2 owns "delete or build the 16
-    // unimplemented admin-settings routes"; the files stay as scaffolding.
+    // Settings > Roles / Menus. Registered only now that every route is
+    // implemented — Gate 1 forbids shipping a route that answers 501.
+    AdminSettingsModule,
     PropertyGroupsModule,
     PropertiesModule,
     TenantsModule,
@@ -57,6 +57,10 @@ import configuration from './config/configuration';
     // built; /me is what makes /portal a real post-login destination.
     MeModule,
     AdminModule,
+    // The add-on catalog, org-facing and platform-facing. Both halves of the
+    // spec's six endpoints were missing entirely, which is why the admin
+    // add-ons screen had nothing to call.
+    AddonsModule,
   ],
   controllers: [AppController],
   providers: [AppService, PrismaService],

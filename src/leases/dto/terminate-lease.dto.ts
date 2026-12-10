@@ -23,12 +23,15 @@ export class TerminateLeaseDto {
 
   @ApiProperty({
     example: '2026-06-15',
-    description: 'The last day of occupancy. The final period is prorated to it.',
+    description:
+      'The last day of occupancy. The final period is prorated to it.',
   })
   @IsDateString()
   effectiveDate: string;
 
-  @ApiPropertyOptional({ description: 'Added to the final invoice as a TERMINATION_FEE line.' })
+  @ApiPropertyOptional({
+    description: 'Added to the final invoice as a TERMINATION_FEE line.',
+  })
   @IsOptional()
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)

@@ -73,7 +73,8 @@ describe('every route has a resolvable organization scope', () => {
           const handler = proto[name];
           if (typeof handler !== 'function') continue;
           // Only methods decorated with an HTTP verb are routes.
-          if (Reflect.getMetadata(METHOD_METADATA, handler) === undefined) continue;
+          if (Reflect.getMetadata(METHOD_METADATA, handler) === undefined)
+            continue;
 
           const methodPath = String(
             Reflect.getMetadata(PATH_METADATA, handler) ?? '',
@@ -95,9 +96,12 @@ describe('every route has a resolvable organization scope', () => {
             hasPgId: fullPath.includes(':pgId'),
             systemScopeReason: methodScope ?? classScope,
             isPublic:
-              classPublic || Boolean(Reflect.getMetadata(IS_PUBLIC_KEY, handler)),
+              classPublic ||
+              Boolean(Reflect.getMetadata(IS_PUBLIC_KEY, handler)),
             hasScopeGuard: guards.some(
-              (g) => g === OrgScopeGuard || (g as { name?: string })?.name === 'OrgScopeGuard',
+              (g) =>
+                g === OrgScopeGuard ||
+                (g as { name?: string })?.name === 'OrgScopeGuard',
             ),
           });
         }
@@ -182,8 +186,8 @@ describe('every route has a resolvable organization scope', () => {
     const flat = routes.filter(
       (r) => orgResources.includes(r.controller) && !r.hasPgId,
     );
-    expect(flat.map((r) => `${r.controller}.${r.handler} → ${r.fullPath}`)).toEqual(
-      [],
-    );
+    expect(
+      flat.map((r) => `${r.controller}.${r.handler} → ${r.fullPath}`),
+    ).toEqual([]);
   });
 });

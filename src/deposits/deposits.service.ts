@@ -59,7 +59,9 @@ export class DepositsService {
       where: { leaseId },
       orderBy: { createdAt: 'asc' },
       include: {
-        createdByUser: { select: { id: true, firstName: true, lastName: true } },
+        createdByUser: {
+          select: { id: true, firstName: true, lastName: true },
+        },
       },
     });
 
@@ -114,12 +116,18 @@ export class DepositsService {
       }
     }
 
-    if (dto.entryType === DepositEntryType.CARRIED_FORWARD && !dto.relatedLeaseId) {
+    if (
+      dto.entryType === DepositEntryType.CARRIED_FORWARD &&
+      !dto.relatedLeaseId
+    ) {
       throw new UnprocessableEntityException(
         'A CARRIED_FORWARD entry must name the successor lease it moves to.',
       );
     }
-    if (dto.entryType === DepositEntryType.APPLIED_TO_RENT && !dto.relatedInvoiceId) {
+    if (
+      dto.entryType === DepositEntryType.APPLIED_TO_RENT &&
+      !dto.relatedInvoiceId
+    ) {
       throw new UnprocessableEntityException(
         'An APPLIED_TO_RENT entry must name the invoice it settles.',
       );
@@ -160,7 +168,11 @@ export class DepositsService {
    * deduction can be defended rather than asserted. Creating the inspection
    * does not itself move money; each deduction is an explicit ledger entry.
    */
-  async recordInspection(leaseId: string, userId: string, dto: RecordInspectionDto) {
+  async recordInspection(
+    leaseId: string,
+    userId: string,
+    dto: RecordInspectionDto,
+  ) {
     const lease = await this.prisma.lease.findUnique({
       where: { id: leaseId },
       select: {
@@ -245,13 +257,17 @@ export class DepositsService {
         unit: { select: { id: true, unitName: true } },
         unitSlot: { select: { id: true, slotLabel: true } },
         depositLedger: { select: { amount: true } },
-        moveOutInspections: { select: { id: true, tenantAcknowledgedAt: true } },
+        moveOutInspections: {
+          select: { id: true, tenantAcknowledgedAt: true },
+        },
       },
     });
 
     return leases
       .map((lease) => {
-        const balance = add(...lease.depositLedger.map((entry) => entry.amount));
+        const balance = add(
+          ...lease.depositLedger.map((entry) => entry.amount),
+        );
         const { depositLedger, ...rest } = lease;
         return {
           ...rest,

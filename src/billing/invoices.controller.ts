@@ -108,10 +108,7 @@ export class InvoicesController {
       'Assigns the number, freezes the lines, sets the due date and notifies ' +
       'the tenant. The invoice is immutable afterwards.',
   })
-  issue(
-    @Param('invoiceId') invoiceId: string,
-    @GetUser('id') userId: string,
-  ) {
+  issue(@Param('invoiceId') invoiceId: string, @GetUser('id') userId: string) {
     return this.invoices.issue(invoiceId, userId);
   }
 
@@ -119,7 +116,8 @@ export class InvoicesController {
   @OrgRoles('OWNER')
   @ApiOperation({
     summary: 'Void an invoice',
-    description: '422 if any payment is allocated to it — issue a credit instead.',
+    description:
+      '422 if any payment is allocated to it — issue a credit instead.',
   })
   void(
     @Param('invoiceId') invoiceId: string,

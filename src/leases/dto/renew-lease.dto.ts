@@ -1,9 +1,19 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsDateString, IsInt, IsNumber, IsOptional, Max, Min } from 'class-validator';
+import {
+  IsDateString,
+  IsInt,
+  IsNumber,
+  IsOptional,
+  Max,
+  Min,
+} from 'class-validator';
 import { Type } from 'class-transformer';
 
 export class RenewLeaseDto {
-  @ApiProperty({ example: '2027-03-01', description: 'When the successor lease starts.' })
+  @ApiProperty({
+    example: '2027-03-01',
+    description: 'When the successor lease starts.',
+  })
   @IsDateString()
   startDate: string;
 

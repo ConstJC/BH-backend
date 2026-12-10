@@ -43,7 +43,9 @@ describe('organization scoping (Prisma extension)', () => {
 
   describe('a query with no scope fails loudly', () => {
     it('throws rather than returning another org’s rows', async () => {
-      await expect(prisma.lease.findMany()).rejects.toThrow(MissingOrgScopeError);
+      await expect(prisma.lease.findMany()).rejects.toThrow(
+        MissingOrgScopeError,
+      );
     });
 
     it('leaves genuinely global models alone', async () => {
@@ -58,9 +60,12 @@ describe('organization scoping (Prisma extension)', () => {
     it.each(models)('%s: findMany from org B excludes org A', async (model) => {
       const aIds = scopedRowsOf(orgA)[model];
       const rows = await runInOrgScope(orgB.propertyGroupId, () =>
-        (prisma as never as Record<string, { findMany: (a?: unknown) => Promise<{ id: string }[]> }>)[
-          model
-        ].findMany(),
+        (
+          prisma as never as Record<
+            string,
+            { findMany: (a?: unknown) => Promise<{ id: string }[]> }
+          >
+        )[model].findMany(),
       );
       const leaked = rows.filter((row) => aIds.includes(row.id));
       expect(leaked).toEqual([]);
@@ -68,38 +73,50 @@ describe('organization scoping (Prisma extension)', () => {
       expect(rows.length).toBeGreaterThan(0);
     });
 
-    it.each(models)('%s: findUnique on org A’s id returns null in org B', async (model) => {
-      const aId = scopedRowsOf(orgA)[model][0];
-      const row = await runInOrgScope(orgB.propertyGroupId, () =>
-        (prisma as never as Record<string, { findUnique: (a: unknown) => Promise<unknown> }>)[
-          model
-        ].findUnique({ where: { id: aId } }),
-      );
-      expect(row).toBeNull();
-    });
+    it.each(models)(
+      '%s: findUnique on org A’s id returns null in org B',
+      async (model) => {
+        const aId = scopedRowsOf(orgA)[model][0];
+        const row = await runInOrgScope(orgB.propertyGroupId, () =>
+          (
+            prisma as never as Record<
+              string,
+              { findUnique: (a: unknown) => Promise<unknown> }
+            >
+          )[model].findUnique({ where: { id: aId } }),
+        );
+        expect(row).toBeNull();
+      },
+    );
 
-    it.each(models)('%s: updateMany from org B cannot touch org A', async (model) => {
-      const aId = scopedRowsOf(orgA)[model][0];
-      const result = await runInOrgScope(orgB.propertyGroupId, () =>
-        (
-          prisma as never as Record<
-            string,
-            { updateMany: (a: unknown) => Promise<{ count: number }> }
-          >
-        )[model].updateMany({
-          where: { id: aId },
-          data: { version: 999 },
-        }),
-      );
-      expect(result.count).toBe(0);
-    });
+    it.each(models)(
+      '%s: updateMany from org B cannot touch org A',
+      async (model) => {
+        const aId = scopedRowsOf(orgA)[model][0];
+        const result = await runInOrgScope(orgB.propertyGroupId, () =>
+          (
+            prisma as never as Record<
+              string,
+              { updateMany: (a: unknown) => Promise<{ count: number }> }
+            >
+          )[model].updateMany({
+            where: { id: aId },
+            data: { version: 999 },
+          }),
+        );
+        expect(result.count).toBe(0);
+      },
+    );
 
     it.each(models)('%s: org A can still see its own rows', async (model) => {
       const aIds = scopedRowsOf(orgA)[model];
       const rows = await runInOrgScope(orgA.propertyGroupId, () =>
-        (prisma as never as Record<string, { findMany: () => Promise<{ id: string }[]> }>)[
-          model
-        ].findMany(),
+        (
+          prisma as never as Record<
+            string,
+            { findMany: () => Promise<{ id: string }[]> }
+          >
+        )[model].findMany(),
       );
       const seen = rows.map((row) => row.id);
       for (const id of aIds) {
@@ -114,9 +131,12 @@ describe('organization scoping (Prisma extension)', () => {
     it.each(views)('%s: org B sees none of org A’s rows', async (view) => {
       const aIds = viewRowsOf(orgA)[view];
       const rows = await runInOrgScope(orgB.propertyGroupId, () =>
-        (prisma as never as Record<string, { findMany: () => Promise<{ id: string }[]> }>)[
-          view
-        ].findMany(),
+        (
+          prisma as never as Record<
+            string,
+            { findMany: () => Promise<{ id: string }[]> }
+          >
+        )[view].findMany(),
       );
       expect(rows.filter((row) => aIds.includes(row.id))).toEqual([]);
       expect(rows.length).toBeGreaterThan(0);
@@ -160,7 +180,9 @@ describe('organization scoping (Prisma extension)', () => {
 
     it('org B cannot read org A’s property group by id', async () => {
       const group = await runInOrgScope(orgB.propertyGroupId, () =>
-        prisma.propertyGroup.findUnique({ where: { id: orgA.propertyGroupId } }),
+        prisma.propertyGroup.findUnique({
+          where: { id: orgA.propertyGroupId },
+        }),
       );
       expect(group).toBeNull();
     });
@@ -186,8 +208,10 @@ describe('organization scoping (Prisma extension)', () => {
     });
 
     afterAll(async () => {
-      await runAsSystem('test cleanup', () =>
-        prisma.$executeRaw`DELETE FROM unit_addon_catalog WHERE id = ${platformCatalogId}`,
+      await runAsSystem(
+        'test cleanup',
+        () =>
+          prisma.$executeRaw`DELETE FROM unit_addon_catalog WHERE id = ${platformCatalogId}`,
       );
     });
 
@@ -225,8 +249,10 @@ describe('organization scoping (Prisma extension)', () => {
         }),
       );
       expect(created.propertyGroupId).toBe(orgB.propertyGroupId);
-      await runAsSystem('test cleanup', () =>
-        prisma.$executeRaw`DELETE FROM properties WHERE id = ${created.id}`,
+      await runAsSystem(
+        'test cleanup',
+        () =>
+          prisma.$executeRaw`DELETE FROM properties WHERE id = ${created.id}`,
       );
     });
 
@@ -243,8 +269,10 @@ describe('organization scoping (Prisma extension)', () => {
         }),
       );
       expect(created.propertyGroupId).toBe(orgB.propertyGroupId);
-      await runAsSystem('test cleanup', () =>
-        prisma.$executeRaw`DELETE FROM properties WHERE id = ${created.id}`,
+      await runAsSystem(
+        'test cleanup',
+        () =>
+          prisma.$executeRaw`DELETE FROM properties WHERE id = ${created.id}`,
       );
     });
   });
@@ -282,8 +310,9 @@ describe('organization scoping (Prisma extension)', () => {
       );
       expect(includingDeleted?.id).toBe(tenant.id);
 
-      await runAsSystem('test cleanup', () =>
-        prisma.$executeRaw`DELETE FROM tenants WHERE id = ${tenant.id}`,
+      await runAsSystem(
+        'test cleanup',
+        () => prisma.$executeRaw`DELETE FROM tenants WHERE id = ${tenant.id}`,
       );
     });
 
@@ -368,8 +397,9 @@ describe('organization scoping (Prisma extension)', () => {
       );
       expect(found).toBeNull();
 
-      await runAsSystem('test cleanup', () =>
-        prisma.$executeRaw`DELETE FROM leases WHERE id = ${lease.id}`,
+      await runAsSystem(
+        'test cleanup',
+        () => prisma.$executeRaw`DELETE FROM leases WHERE id = ${lease.id}`,
       );
     });
   });

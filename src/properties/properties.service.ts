@@ -9,7 +9,7 @@ import { ConfigService } from '@nestjs/config';
 import { unlink } from 'fs/promises';
 import { join } from 'path';
 import { PrismaService } from '../prisma/prisma.service';
-import { AuditAction, LeaseStatus } from '../generated/prisma/client';
+import { AuditAction, LeaseStatus, Prisma } from '../generated/prisma/client';
 import { createAuditTrail } from '../common/helpers/audit.helper';
 import { checkSubscriptionLimit } from '../common/helpers/subscription-limit.helper';
 import { syncUnitStatus } from '../billing/billing-run.service';
@@ -306,6 +306,49 @@ export class PropertiesService {
     return unit;
   }
 
+  /**
+   * Bed slots as a list row needs them: enough to render occupancy and to let
+   * the lease wizard pick a free bed, without the addon and document graph the
+   * detail view pulls.
+   *
+   * A slot is taken by a PENDING_MOVE_IN lease as much as by an ACTIVE one —
+   * a committed lease holds its bed before anyone moves in.
+   */
+  private static readonly LIST_SLOT_INCLUDE = {
+    orderBy: { slotLabel: 'asc' },
+    select: {
+      id: true,
+      unitId: true,
+      slotLabel: true,
+      monthlyRent: true,
+      status: true,
+      isListedPublicly: true,
+      leases: {
+        where: { status: { in: ['PENDING_MOVE_IN', 'ACTIVE'] } },
+        take: 1,
+        select: {
+          id: true,
+          leaseNumber: true,
+          status: true,
+          tenant: { select: { id: true, firstName: true, lastName: true } },
+        },
+      },
+    },
+  } satisfies Prisma.Unit$slotsArgs;
+
+  /** Flattens each slot's at-most-one live lease into `currentLease`. */
+  private static withCurrentLease<T extends { slots: { leases: unknown[] }[] }>(
+    unit: T,
+  ) {
+    return {
+      ...unit,
+      slots: unit.slots.map(({ leases, ...slot }) => ({
+        ...slot,
+        currentLease: leases[0] ?? null,
+      })),
+    };
+  }
+
   async findUnitsByProperty(
     propertyId: string,
     pagination: PaginationDto,
@@ -322,6 +365,7 @@ export class PropertiesService {
         take: limit,
         orderBy: { unitName: 'asc' },
         include: {
+          slots: PropertiesService.LIST_SLOT_INCLUDE,
           leases: {
             where: { status: 'ACTIVE', deletedAt: null },
             take: 1,
@@ -338,7 +382,8 @@ export class PropertiesService {
       const activeTenantName =
         leases?.[0]?.tenant &&
         `${leases[0].tenant.firstName} ${leases[0].tenant.lastName}`.trim();
-      return { ...rest, activeTenantName: activeTenantName || undefined };
+      const row = { ...rest, activeTenantName: activeTenantName || undefined };
+      return PropertiesService.withCurrentLease(row);
     });
     const meta: PaginationMeta = { page, limit, total };
     return { data, meta };
@@ -365,6 +410,7 @@ export class PropertiesService {
         orderBy: [{ property: { propertyName: 'asc' } }, { unitName: 'asc' }],
         include: {
           property: { select: { id: true, propertyName: true } },
+          slots: PropertiesService.LIST_SLOT_INCLUDE,
           leases: {
             where: { status: 'ACTIVE', deletedAt: null },
             take: 1,
@@ -382,7 +428,8 @@ export class PropertiesService {
       const activeTenantName =
         leases?.[0]?.tenant &&
         `${leases[0].tenant.firstName} ${leases[0].tenant.lastName}`.trim();
-      return { ...rest, activeTenantName: activeTenantName || undefined };
+      const row = { ...rest, activeTenantName: activeTenantName || undefined };
+      return PropertiesService.withCurrentLease(row);
     });
 
     const meta: PaginationMeta = { page, limit, total };
@@ -408,7 +455,9 @@ export class PropertiesService {
                 status: true,
                 startDate: true,
                 endDate: true,
-                tenant: { select: { id: true, firstName: true, lastName: true } },
+                tenant: {
+                  select: { id: true, firstName: true, lastName: true },
+                },
               },
             },
           },
@@ -422,7 +471,12 @@ export class PropertiesService {
           },
         },
         unitAddons: {
-          where: { OR: [{ effectiveUntil: null }, { effectiveUntil: { gte: new Date() } }] },
+          where: {
+            OR: [
+              { effectiveUntil: null },
+              { effectiveUntil: { gte: new Date() } },
+            ],
+          },
           include: {
             addonCatalog: {
               select: {

@@ -47,6 +47,8 @@ export const AUTH_CONSTANTS = {
     INVALID_VERIFICATION_TOKEN: 'Invalid verification token',
     EMAIL_ALREADY_VERIFIED: 'Email already verified',
     INVALID_RESET_TOKEN: 'Invalid or expired reset token',
+    INCORRECT_CURRENT_PASSWORD: 'Current password is incorrect',
+    PASSWORD_UNCHANGED: 'New password must be different from the current one',
   },
 
   // Success Messages

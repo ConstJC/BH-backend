@@ -1,5 +1,11 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
+import {
+  IsEmail,
+  IsOptional,
+  IsString,
+  MaxLength,
+  MinLength,
+} from 'class-validator';
 
 export class CreateAdminPropertyGroupDto {
   @ApiProperty({ example: 'Acme Property Group' })
@@ -20,7 +26,22 @@ export class CreateAdminPropertyGroupDto {
   @MaxLength(64)
   timezone?: string = 'Asia/Manila';
 
-  @ApiProperty({ example: 'cuid_of_landlord_user' })
+  @ApiProperty({ example: 'Jane' })
   @IsString()
-  ownerUserId: string;
+  @MinLength(2)
+  @MaxLength(50)
+  ownerFirstName: string;
+
+  @ApiProperty({ example: 'Doe' })
+  @IsString()
+  @MinLength(2)
+  @MaxLength(50)
+  ownerLastName: string;
+
+  @ApiProperty({
+    example: 'jane@example.com',
+    description: 'Owner receives a link to set their password',
+  })
+  @IsEmail()
+  ownerEmail: string;
 }

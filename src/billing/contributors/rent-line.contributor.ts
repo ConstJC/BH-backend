@@ -2,7 +2,10 @@ import { Injectable } from '@nestjs/common';
 import { InvoiceLineType } from '../../generated/prisma/client';
 import { money } from '../../common/money/money.util';
 import { prorateRent } from '../../common/billing/proration.util';
-import { isOnOrBefore, startOfDay } from '../../common/billing/billing-period.util';
+import {
+  isOnOrBefore,
+  startOfDay,
+} from '../../common/billing/billing-period.util';
 import type {
   ContributionContext,
   InvoiceLineContributor,
@@ -34,7 +37,10 @@ export class RentLineContributor implements InvoiceLineContributor {
       where: {
         leaseId: lease.id,
         effectiveFrom: { lte: period.periodEnd },
-        OR: [{ effectiveUntil: null }, { effectiveUntil: { gte: period.periodStart } }],
+        OR: [
+          { effectiveUntil: null },
+          { effectiveUntil: { gte: period.periodStart } },
+        ],
       },
       orderBy: { effectiveFrom: 'desc' },
     });

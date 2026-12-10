@@ -7,6 +7,7 @@ import {
   canTransition,
   isFreelyEditable,
   LEASE_TRANSITIONS,
+  operatorTransitions,
   type LeaseTransition,
   OCCUPYING_STATUSES,
   TERMINAL_STATUSES,
@@ -114,9 +115,9 @@ describe('lease state machine', () => {
       expect(() => assertTransition(LeaseStatus.EXPIRED, 'terminate')).toThrow(
         ConflictException,
       );
-      expect(() => assertTransition(LeaseStatus.TERMINATED, 'terminate')).toThrow(
-        ConflictException,
-      );
+      expect(() =>
+        assertTransition(LeaseStatus.TERMINATED, 'terminate'),
+      ).toThrow(ConflictException);
     });
 
     it('refuses every transition out of a terminal state', () => {
@@ -154,7 +155,9 @@ describe('lease state machine', () => {
       // transition has to be deliberate.
       const allowed = new Set(
         ALL_TRANSITIONS.flatMap((transition) =>
-          LEASE_TRANSITIONS[transition].from.map((from) => `${from}:${transition}`),
+          LEASE_TRANSITIONS[transition].from.map(
+            (from) => `${from}:${transition}`,
+          ),
         ),
       );
 
@@ -190,7 +193,9 @@ describe('lease state machine', () => {
 
     it('allows free editing only in DRAFT', () => {
       expect(isFreelyEditable(LeaseStatus.DRAFT)).toBe(true);
-      for (const status of ALL_STATUSES.filter((s) => s !== LeaseStatus.DRAFT)) {
+      for (const status of ALL_STATUSES.filter(
+        (s) => s !== LeaseStatus.DRAFT,
+      )) {
         expect(isFreelyEditable(status)).toBe(false);
       }
     });
@@ -214,6 +219,40 @@ describe('lease state machine', () => {
       expect(availableTransitions(LeaseStatus.TERMINATED)).toEqual(['close']);
       expect(availableTransitions(LeaseStatus.CLOSED)).toEqual([]);
       expect(availableTransitions(LeaseStatus.CANCELLED)).toEqual([]);
+    });
+  });
+
+  describe('operatorTransitions', () => {
+    it('drops expire from ACTIVE, because no endpoint performs it', () => {
+      // The distinction is the point: a UI that renders a button per available
+      // transition would offer "expire", which 404s. The worker owns it.
+      expect(availableTransitions(LeaseStatus.ACTIVE)).toContain('expire');
+      expect(operatorTransitions(LeaseStatus.ACTIVE)).toEqual(['terminate']);
+    });
+
+    it('leaves every other state untouched', () => {
+      for (const status of [
+        LeaseStatus.DRAFT,
+        LeaseStatus.PENDING_MOVE_IN,
+        LeaseStatus.EXPIRED,
+        LeaseStatus.TERMINATED,
+        LeaseStatus.CLOSED,
+        LeaseStatus.CANCELLED,
+      ]) {
+        expect(operatorTransitions(status)).toEqual(
+          availableTransitions(status),
+        );
+      }
+    });
+
+    it('names an endpoint for every transition it offers', () => {
+      // If a transition is operator-driven, its `via` must say which POST does
+      // it — otherwise the button has nowhere to go.
+      for (const status of Object.values(LeaseStatus)) {
+        for (const transition of operatorTransitions(status)) {
+          expect(LEASE_TRANSITIONS[transition].via).toMatch(/^POST /);
+        }
+      }
     });
   });
 });

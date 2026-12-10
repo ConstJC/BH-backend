@@ -14,13 +14,23 @@ import {
 } from '../generated/prisma/client';
 import { createAuditTrail } from '../common/helpers/audit.helper';
 import type { PaginationMeta } from '../common/dto/pagination.dto';
-import { add, lineAmount, money, subtract, ZERO } from '../common/money/money.util';
+import {
+  add,
+  lineAmount,
+  money,
+  subtract,
+  ZERO,
+} from '../common/money/money.util';
 import {
   dueDateFor,
   periodContaining,
   startOfDay,
+  todayInTimezone,
 } from '../common/billing/billing-period.util';
-import { InvoiceAssemblyService, recomputeTotals } from './invoice-assembly.service';
+import {
+  InvoiceAssemblyService,
+  recomputeTotals,
+} from './invoice-assembly.service';
 import { InvoiceNumberService } from './invoice-number.service';
 import type { AddInvoiceLineDto } from './dto/add-invoice-line.dto';
 import type { CreateInvoiceDto } from './dto/create-invoice.dto';
@@ -56,8 +66,12 @@ export class InvoicesService {
       ...(query.periodStartFrom || query.periodStartTo
         ? {
             periodStart: {
-              ...(query.periodStartFrom ? { gte: new Date(query.periodStartFrom) } : {}),
-              ...(query.periodStartTo ? { lte: new Date(query.periodStartTo) } : {}),
+              ...(query.periodStartFrom
+                ? { gte: new Date(query.periodStartFrom) }
+                : {}),
+              ...(query.periodStartTo
+                ? { lte: new Date(query.periodStartTo) }
+                : {}),
             },
           }
         : {}),
@@ -133,7 +147,12 @@ export class InvoicesService {
         lease: {
           include: {
             tenant: {
-              select: { id: true, firstName: true, lastName: true, email: true },
+              select: {
+                id: true,
+                firstName: true,
+                lastName: true,
+                email: true,
+              },
             },
             unit: {
               select: {
@@ -177,12 +196,15 @@ export class InvoicesService {
 
     const org = await this.prisma.propertyGroup.findUniqueOrThrow({
       where: { id: pgId },
-      select: { currencyCode: true },
+      select: { currencyCode: true, timezone: true },
     });
 
     const period = dto.periodStart
       ? periodContaining(new Date(dto.periodStart), lease.billingDay)
-      : periodContaining(new Date(), lease.billingDay);
+      : // Which cycle "now" falls in depends on the organization's calendar day,
+        // not the server's: in Manila the first eight hours of a new month are
+        // still the previous month in UTC.
+        periodContaining(todayInTimezone(org.timezone), lease.billingDay);
 
     const result = await this.prisma.$transaction(async (tx) => {
       const assembled = await this.assembly.assemble({
@@ -306,14 +328,16 @@ export class InvoicesService {
 
     const org = await this.prisma.propertyGroup.findUniqueOrThrow({
       where: { id: invoice.propertyGroupId },
-      select: { currencyCode: true },
+      select: { currencyCode: true, timezone: true },
     });
 
     const issued = await this.prisma.$transaction(async (tx) => {
+      // The number carries a year, so it must come from the organization's
+      // calendar date rather than the server's.
       const invoiceNumber = await this.numbers.allocate(
         tx,
         invoice.propertyGroupId,
-        new Date(),
+        todayInTimezone(org.timezone),
       );
 
       const updated = await tx.invoice.update({
@@ -410,7 +434,10 @@ export class InvoicesService {
         tableName: 'invoices',
         recordId: invoiceId,
         oldValues: { status: invoice.status } as never,
-        newValues: { status: InvoiceStatus.VOID, voidReason: dto.reason } as never,
+        newValues: {
+          status: InvoiceStatus.VOID,
+          voidReason: dto.reason,
+        } as never,
       });
     });
 
@@ -425,7 +452,12 @@ export class InvoicesService {
    * correction path the spec specifies, and the reason an issued invoice never
    * needs to be edited.
    */
-  async credit(pgId: string, invoiceId: string, userId: string, dto: CreditInvoiceDto) {
+  async credit(
+    pgId: string,
+    invoiceId: string,
+    userId: string,
+    dto: CreditInvoiceDto,
+  ) {
     const invoice = await this.prisma.invoice.findUnique({
       where: { id: invoiceId },
       select: {
@@ -448,13 +480,18 @@ export class InvoicesService {
 
     const amount = money(dto.amount);
     if (amount.lessThanOrEqualTo(0)) {
-      throw new UnprocessableEntityException('A credit must be a positive amount');
+      throw new UnprocessableEntityException(
+        'A credit must be a positive amount',
+      );
     }
     if (amount.greaterThan(invoice.total)) {
       throw new UnprocessableEntityException({
         code: 'CREDIT_EXCEEDS_INVOICE',
         message: 'A credit cannot exceed the invoice it corrects',
-        details: { invoiceTotal: Number(invoice.total), requested: Number(amount) },
+        details: {
+          invoiceTotal: Number(invoice.total),
+          requested: Number(amount),
+        },
       });
     }
 
@@ -464,7 +501,7 @@ export class InvoicesService {
     });
     const org = await this.prisma.propertyGroup.findUniqueOrThrow({
       where: { id: pgId },
-      select: { currencyCode: true },
+      select: { currencyCode: true, timezone: true },
     });
 
     const target = await this.prisma.$transaction(async (tx) => {
@@ -481,7 +518,10 @@ export class InvoicesService {
           await this.assembly.assemble({
             tx,
             lease,
-            period: periodContaining(new Date(), lease.billingDay),
+            period: periodContaining(
+              todayInTimezone(org.timezone),
+              lease.billingDay,
+            ),
             currencyCode: org.currencyCode,
           })
         ).invoice;
@@ -492,8 +532,7 @@ export class InvoicesService {
           invoiceId: carrier.id,
           propertyGroupId: invoice.propertyGroupId,
           lineType: InvoiceLineType.CREDIT,
-          description:
-            `Credit against ${invoice.invoiceNumber ?? 'earlier invoice'}: ${dto.reason}`,
+          description: `Credit against ${invoice.invoiceNumber ?? 'earlier invoice'}: ${dto.reason}`,
           quantity: money(1),
           unitRate: amount.negated(),
           amount: amount.negated(),
@@ -531,7 +570,7 @@ export class InvoicesService {
   static async refreshStatus(
     tx: Prisma.TransactionClient,
     invoiceId: string,
-    today: Date = new Date(),
+    today: Date = todayInTimezone(),
   ) {
     const invoice = await tx.invoice.findUniqueOrThrow({
       where: { id: invoiceId },

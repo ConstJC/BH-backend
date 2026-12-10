@@ -8,7 +8,12 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiHeader, ApiOperation, ApiTags } from '@nestjs/swagger';
+import {
+  ApiBearerAuth,
+  ApiHeader,
+  ApiOperation,
+  ApiTags,
+} from '@nestjs/swagger';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { OrgScopeGuard } from '../common/guards/org-scope.guard';
 import { OrgRoleGuard } from '../property-groups/guards/org-role.guard';
@@ -42,7 +47,9 @@ export class PaymentsController {
 
   @Get(':paymentId')
   @OrgRoles('OWNER', 'ADMIN', 'STAFF')
-  @ApiOperation({ summary: 'Payment detail with allocations and gateway transactions' })
+  @ApiOperation({
+    summary: 'Payment detail with allocations and gateway transactions',
+  })
   findOne(@Param('paymentId') paymentId: string) {
     return this.payments.findOne(paymentId);
   }
@@ -76,7 +83,8 @@ export class PaymentsController {
   @OrgRoles('OWNER', 'ADMIN', 'STAFF')
   @ApiOperation({
     summary: 'Approve a tenant-submitted payment proof',
-    description: 'PENDING_REVIEW → CONFIRMED, then allocates and issues a receipt.',
+    description:
+      'PENDING_REVIEW → CONFIRMED, then allocates and issues a receipt.',
   })
   confirm(
     @Param('pgId') pgId: string,
@@ -88,7 +96,9 @@ export class PaymentsController {
 
   @Post(':paymentId/reject')
   @OrgRoles('OWNER', 'ADMIN', 'STAFF')
-  @ApiOperation({ summary: 'Reject a payment proof, with a reason the tenant is told' })
+  @ApiOperation({
+    summary: 'Reject a payment proof, with a reason the tenant is told',
+  })
   reject(
     @Param('paymentId') paymentId: string,
     @GetUser('id') userId: string,

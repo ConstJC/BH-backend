@@ -83,9 +83,11 @@ async function bootstrap() {
     new ResponseInterceptor(),
   );
 
-  // Global exception filter (standard { error: { code, message, details } })
-  app.useGlobalFilters(new HttpExceptionFilter());
-  app.useGlobalFilters(new AllExceptionsFilter());
+  // Global exception filters (standard { error: { code, message, details } }).
+  // Nest tries global filters last-registered-first, so AllExceptionsFilter —
+  // which catches everything — always wins. Both now build the body through
+  // the same buildErrorBody(), so the order is no longer load-bearing.
+  app.useGlobalFilters(new HttpExceptionFilter(), new AllExceptionsFilter());
 
   // Swagger configuration
   const config = new DocumentBuilder()
