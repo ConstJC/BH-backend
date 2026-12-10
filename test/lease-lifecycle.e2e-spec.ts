@@ -450,8 +450,13 @@ describe('lease lifecycle (services + database)', () => {
 
     it('backfills every missed period instead of skipping to today', async () => {
       const { lease } = await draftOnFreeSlot({ moveInDate: '2026-11-01' });
+      // Pin the commit date: the deposit/advance invoice is stamped with it,
+      // and without a pin it lands on the wall-clock day and, once that day
+      // reaches 2026-11, is miscounted as a duplicate rent period below.
       await inOrg(() =>
-        leases.commit(org.propertyGroupId, lease.id, org.userId, {}),
+        leases.commit(org.propertyGroupId, lease.id, org.userId, {
+          committedAt: '2026-10-25',
+        }),
       );
       await inOrg(() =>
         leases.activate(org.propertyGroupId, lease.id, org.userId, {
