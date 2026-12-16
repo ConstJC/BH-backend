@@ -32,6 +32,7 @@ import {
   recomputeTotals,
 } from './invoice-assembly.service';
 import { InvoiceNumberService } from './invoice-number.service';
+import { bindShares, unbindShares } from '../utilities/share-binding';
 import type { AddInvoiceLineDto } from './dto/add-invoice-line.dto';
 import type { CreateInvoiceDto } from './dto/create-invoice.dto';
 import type { CreditInvoiceDto } from './dto/credit-invoice.dto';
@@ -359,6 +360,8 @@ export class InvoicesService {
         },
       });
 
+      await bindShares(tx, invoiceId);
+
       // The outbox row is written here in Phase 1 — it is cheap. The read API
       // and the dispatch workers are Phase 2.
       if (lease.tenant.userId) {
@@ -428,6 +431,7 @@ export class InvoicesService {
           version: { increment: 1 },
         },
       });
+      await unbindShares(tx, invoiceId);
       await createAuditTrail(tx as never, {
         userId,
         action: AuditAction.UPDATE,

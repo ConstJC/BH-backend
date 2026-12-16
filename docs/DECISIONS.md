@@ -78,3 +78,12 @@ Format: **Decision** · **Why** · **How to apply** · **Source** (where the evi
 ### D-12 · Entitlements flag
 - **Decision:** `PLAN_ENTITLEMENTS_ENABLED` defaults to `false`. With it off, `PlanAccessGuard` is a no-op.
 - **How to apply:** don't rely on plan gating in dev/test unless the flag is set; enabling it in an environment is a behavior change — ask first.
+
+### D-13 · Utility metering is built in stages
+- **Decision (2026-12-16):** U1 and U2 of `utility-allocation-spec.md` are approved and built: submeters, readings, fixed-rate accounts, allocation runs, flat add-ons. Provider bills, main-meter residuals, estimates, cash custody and caretaker (U3+) are not.
+- **Rounding:** largest remainder, so shares add up to the run total exactly.
+- **Differs from the spec:** meter rollover is not supported (it conflicts with `CHECK current >= previous`; replace the meter instead). The uniqueness rule is one DRAFT run per account, not one run per period.
+
+### D-14 · Private files use signed links
+- **Decision:** new uploads go through `StorageService`, never `uploads/`. Property images still use local disk and have not been moved.
+

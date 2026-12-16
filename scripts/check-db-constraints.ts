@@ -27,7 +27,11 @@ const INDEXES: Check[] = [
   { name: "uq_invoice_lease_period", spec: "4 · one invoice per lease per period" },
   { name: "uq_invoice_number_org", spec: "5 · invoice numbers unique per org" },
   { name: "uq_unit_addon_live", spec: "6 · no duplicate live add-on per unit/slot" },
-  { name: "uq_reading_addon_date", spec: "7 · one meter reading per add-on per date" },
+  { name: "uq_reading_meter_date", spec: "v4.1 · one actual reading per meter per date" },
+  { name: "uq_meter_unit_live", spec: "v4.1 · one live submeter per room per utility" },
+  { name: "uq_account_member_live", spec: "v4.1 · one live membership per account and unit" },
+  { name: "uq_occupant_count_live", spec: "v4.1 · one open headcount row per lease" },
+  { name: "uq_allocation_draft_account", spec: "v4.1 · one open draft run per account" },
   { name: "uq_user_default_address", spec: "extra · one default address per user" },
   { name: "uq_subscription_org_live", spec: "extra · one non-terminal subscription per org" },
   { name: "uq_tenant_email_org", spec: "extra · scoped tenant email identity" },
@@ -41,16 +45,22 @@ const INDEXES: Check[] = [
 const FUNCTIONS: Check[] = [
   { name: "assert_lease_slot_matches_unit", spec: "3 · lease carries a slot iff unit is SLOTTED" },
   { name: "assert_allocation_within_payment", spec: "9 · a payment may never be over-allocated" },
+  { name: "fn_meter_unit_in_property", spec: "v4.1 · meter unit is in its property" },
+  { name: "fn_utility_member_rules", spec: "v4.1 · one account per room per utility" },
 ];
 
 const TRIGGERS: Check[] = [
   { name: "trg_lease_slot_matches_unit", spec: "3 · lease carries a slot iff unit is SLOTTED" },
   { name: "trg_allocation_within_payment", spec: "9 · a payment may never be over-allocated" },
+  { name: "trg_meter_unit_in_property", spec: "v4.1 · meter unit is in its property" },
+  { name: "trg_utility_member_rules", spec: "v4.1 · one account per room per utility" },
 ];
 
 const CHECK_CONSTRAINTS: Check[] = [
   { name: "ck_reading_not_negative", spec: "8 · current reading >= previous reading" },
   { name: "ck_allocation_amount_positive", spec: "9 · allocation amount > 0" },
+  { name: "chk_meter_kind_unit", spec: "v4.1 · only submeters have a unit" },
+  { name: "chk_occupant_count_positive", spec: "v4.1 · headcount >= 1" },
 ];
 
 /** Generated columns are the source of truth for computed money. */

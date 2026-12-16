@@ -854,21 +854,43 @@ async function main() {
         },
     })
 
+    // Meters, and a fixed-rate account per utility. autoFinalize is off so the
+    // demo shows the review step before anything reaches an invoice.
+    const meterFor = async (unit: { id: string; propertyId: string }, catalogId: string, label: string, serialNumber: string) =>
+        prisma.meter.create({
+            data: { propertyGroupId: pg1.id, propertyId: unit.propertyId, unitId: unit.id, addonCatalogId: catalogId, kind: 'SUBMETER', label, serialNumber, installedAt: day('2026-03-01') },
+        })
+    const meter101E = await meterFor(whole101, electricity.id, '101 electric', 'MER-101-E')
+    const meter101W = await meterFor(whole101, water.id, '101 water', 'MER-101-W')
+    const meterDormE = await meterFor(dorm, electricity.id, 'Dorm A electric', 'MER-DORMA-E')
+    for (const [catalog, name, rate, unit] of [
+        [electricity, 'Electricity', 11.5, whole101],
+        [water, 'Water', 42, whole101],
+        [electricity, 'Dorm electricity', 11.5, dorm],
+    ] as const) {
+        const account = await prisma.utilityAccount.create({
+            data: { propertyGroupId: pg1.id, propertyId: unit.propertyId, addonCatalogId: catalog.id, name, tariffRate: rate, autoFinalize: false },
+        })
+        await prisma.utilityAccountMember.create({
+            data: { propertyGroupId: pg1.id, accountId: account.id, unitId: unit.id, effectiveFrom: day('2026-03-01') },
+        })
+    }
+
     const readingJulyElectric = await prisma.utilityReading.create({
-        data: { unitAddonId: anaElectricity.id, propertyGroupId: pg1.id, readingDate: day('2026-07-31'), previousReading: 820, currentReading: 962, ratePerUnit: 11.5, readBy: staffUser.id },
+        data: { unitAddonId: anaElectricity.id, meterId: meter101E.id, propertyGroupId: pg1.id, readingDate: day('2026-07-31'), previousReading: 820, currentReading: 962, ratePerUnit: 11.5, readBy: staffUser.id },
     })
     const readingAugElectric = await prisma.utilityReading.create({
-        data: { unitAddonId: anaElectricity.id, propertyGroupId: pg1.id, readingDate: day('2026-08-31'), previousReading: 962, currentReading: 1104, ratePerUnit: 11.5, readBy: staffUser.id },
+        data: { unitAddonId: anaElectricity.id, meterId: meter101E.id, propertyGroupId: pg1.id, readingDate: day('2026-08-31'), previousReading: 962, currentReading: 1104, ratePerUnit: 11.5, readBy: staffUser.id },
     })
     const readingAugWater = await prisma.utilityReading.create({
-        data: { unitAddonId: anaWater.id, propertyGroupId: pg1.id, readingDate: day('2026-08-31'), previousReading: 41, currentReading: 48, ratePerUnit: 42, readBy: staffUser.id },
+        data: { unitAddonId: anaWater.id, meterId: meter101W.id, propertyGroupId: pg1.id, readingDate: day('2026-08-31'), previousReading: 41, currentReading: 48, ratePerUnit: 42, readBy: staffUser.id },
     })
     // Left unbilled on purpose: this is what the unbilled-readings worklist is
     // meant to surface before a billing cutoff passes.
     await prisma.utilityReading.create({
-        data: { unitAddonId: dormElectricity.id, propertyGroupId: pg1.id, readingDate: day('2026-08-31'), previousReading: 300, currentReading: 512, ratePerUnit: 11.5, readBy: staffUser.id },
+        data: { unitAddonId: dormElectricity.id, meterId: meterDormE.id, propertyGroupId: pg1.id, readingDate: day('2026-08-31'), previousReading: 300, currentReading: 512, ratePerUnit: 11.5, readBy: staffUser.id },
     })
-    console.log('   ✓ 5 add-on assignments (1 shared meter, 1 per-bed) · 4 readings (1 unbilled)\n')
+    console.log('   ✓ 5 add-on assignments · 3 meters · 3 utility accounts · 4 readings\n')
 
     // ── 11. Invoices, lines, payments, allocations ────────────────────────
     console.log('🧾  Invoices and payments...')
@@ -1025,6 +1047,12 @@ async function main() {
         },
     })
     console.log('   ✓ 6 invoices (DRAFT/ISSUED/PARTIAL/PAID/OVERDUE) · 4 payments · 3 allocations · 1 proof under review\n')
+
+    // Billed readings point at their line, so they are not allocated again.
+    for (const reading of [readingJulyElectric, readingAugElectric, readingAugWater]) {
+        const line = await prisma.invoiceLine.findFirstOrThrow({ where: { sourceType: 'utility_reading', sourceId: reading.id } })
+        await prisma.utilityReading.update({ where: { id: reading.id }, data: { invoiceLineId: line.id } })
+    }
 
     // ── 12. Deposit ledger and move-out inspection ────────────────────────
     console.log('🛡️   Deposit ledger and inspection...')

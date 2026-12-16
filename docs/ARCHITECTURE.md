@@ -42,6 +42,7 @@ flowchart TB
       billing[billing]
       payments[payments]
       deposits[deposits]
+      utilities[utilities]
       addonsOrg["addons<br/>(org catalog)"]
     end
     subgraph Tenant["Tenant portal"]
@@ -59,11 +60,12 @@ flowchart TB
     tenants -.-> ac
     addonsOrg -.-> ac
     billing --> leases
+    billing --> utilities
     payments --> billing
     auth --> mail
 ```
 
-All 15 modules are registered in [`src/app.module.ts`](../src/app.module.ts). Folder convention per module: `dto/`, `*.controller.ts`, `*.service.ts`, `*.module.ts`, optional `guards/`, `decorators/`, `types/`. See [`../cursor/rules/folder-structure-rules.md`](../cursor/rules/folder-structure-rules.md) (it asks for a `services/` subfolder; the codebase keeps services next to the controller — follow the codebase).
+All 17 modules (including `storage`) are registered in [`src/app.module.ts`](../src/app.module.ts). Folder convention per module: `dto/`, `*.controller.ts`, `*.service.ts`, `*.module.ts`, optional `guards/`, `decorators/`, `types/`. See [`../cursor/rules/folder-structure-rules.md`](../cursor/rules/folder-structure-rules.md) (it asks for a `services/` subfolder; the codebase keeps services next to the controller — follow the codebase).
 
 ## 3. Request pipeline
 
@@ -182,10 +184,15 @@ Login routing is decided by `userType`: `SYSTEM_ADMIN` → admin app, `LANDLORD`
 ## 7. Domain rules worth stating once
 
 ### Billing — line-contributor interface
-[`invoice-line-contributor.ts`](../src/billing/invoice-line-contributor.ts) is the extension seam. Assembly collects `InvoiceLineDraft`s from registered contributors. **Today only [`rent-line.contributor.ts`](../src/billing/contributors/rent-line.contributor.ts) exists** — add-on and utility contributors are not implemented (STATUS.md). Assembly is idempotent three ways: the invoice by `UNIQUE(leaseId, periodStart)`, a contributor's lines by their declared `sourceType`, and manual lines are never touched.
+[`invoice-line-contributor.ts`](../src/billing/invoice-line-contributor.ts) is the extension seam. Assembly collects `InvoiceLineDraft`s from registered contributors. Three are registered: rent, flat add-ons (`unit_addon`) and utility shares (`allocation_share`). Assembly is idempotent three ways: the invoice by `UNIQUE(leaseId, periodStart)`, a contributor's lines by their declared `sourceType`, and manual lines are never touched.
 
 ### `BillingRunService`
 One billing cycle for one org, triggered by `POST /property-groups/:pgId/billing/run` (OWNER). Returns a `BillingRunReport`: leases activated/expired, invoices created/refreshed/issued/marked overdue, late fees applied, skipped. Evaluated against the org's **local date** (`timezone`), not server time. It is deliberately *not* a cron — scheduling belongs in a separate worker (D-06).
+
+### Utilities
+Readings are quantities; an **allocation run** prices them. A run is computed as a DRAFT from unbilled readings, then finalized (by hand, or by the billing run when the account has `autoFinalize` and no warnings). The engine splits each reading interval by days across the leases in the room; empty days are the owner's. The billing run finalizes before assembly. Shares are bound to invoice lines at issue and released on void.
+
+Meter photos go through `StorageService` (`local` for development, `s3` in production); the database stores keys and clients get 15-minute signed links.
 
 ### Payments are receipts
 `Payment` records money received; `PaymentAllocation` decides which invoice it settles. Supports partial payment, overpayment kept as unallocated credit, re-allocation, and refunds that reverse allocations. DB trigger blocks over-allocation.

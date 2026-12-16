@@ -52,6 +52,9 @@ The ports quoted in older docs disagree (`SPEC.md` says API `:4001`, `configurat
 
 Dev only. Never seed a shared/production database.
 
+### File storage
+`STORAGE_DRIVER=local` (default) writes meter photos to `storage/`, which is gitignored, and is refused in production. For production set `STORAGE_DRIVER=s3` with `S3_BUCKET`, `S3_REGION`, `S3_ENDPOINT` (non-AWS only) and the usual AWS credential variables. `APP_URL` must be the backend's public URL, because signed local links are built from it.
+
 ## 3. Commands
 
 | Command | What it does |

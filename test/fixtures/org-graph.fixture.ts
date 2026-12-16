@@ -50,6 +50,12 @@ export type OrgGraph = {
   inspectionId: string;
   orgAddonCatalogId: string;
   unitAddonId: string;
+  meterId: string;
+  utilityAccountId: string;
+  accountMemberId: string;
+  allocationRunId: string;
+  allocationShareId: string;
+  occupantCountId: string;
   readingId: string;
   inquiryId: string;
   notificationId: string;
@@ -81,6 +87,12 @@ export function scopedRowsOf(graph: OrgGraph): Record<string, string[]> {
     moveOutInspection: [graph.inspectionId],
     unitAddon: [graph.unitAddonId],
     utilityReading: [graph.readingId],
+    meter: [graph.meterId],
+    utilityAccount: [graph.utilityAccountId],
+    utilityAccountMember: [graph.accountMemberId],
+    allocationRun: [graph.allocationRunId],
+    allocationShare: [graph.allocationShareId],
+    leaseOccupantCount: [graph.occupantCountId],
     inquiry: [graph.inquiryId],
   };
 }
@@ -438,8 +450,79 @@ export async function createOrgGraph(
       },
     });
 
+    const meter = await prisma.meter.create({
+      data: {
+        propertyGroupId: pgId,
+        propertyId: property.id,
+        unitId: wholeUnit.id,
+        addonCatalogId: orgAddonCatalog.id,
+        kind: 'SUBMETER',
+        label: `M-${slug}`,
+        installedAt: day('2026-09-01'),
+      },
+    });
+    const utilityAccount = await prisma.utilityAccount.create({
+      data: {
+        propertyGroupId: pgId,
+        propertyId: property.id,
+        addonCatalogId: orgAddonCatalog.id,
+        name: `Power ${slug}`,
+        tariffRate: 11.5,
+        // Left off so a billing run in another test does not finalize it.
+        isActive: false,
+      },
+    });
+    const accountMember = await prisma.utilityAccountMember.create({
+      data: {
+        propertyGroupId: pgId,
+        accountId: utilityAccount.id,
+        unitId: wholeUnit.id,
+        effectiveFrom: day('2026-09-01'),
+      },
+    });
+    const allocationRun = await prisma.allocationRun.create({
+      data: {
+        propertyGroupId: pgId,
+        accountId: utilityAccount.id,
+        periodStart: day('2026-09-01'),
+        periodEnd: day('2026-09-30'),
+        effectiveRate: 11.5,
+        tenantBilledAmount: 1633,
+        ownerAbsorbedAmount: 0,
+        alerts: [],
+        policySnapshot: {},
+        inputHash: '0'.repeat(64),
+      },
+    });
+    const allocationShare = await prisma.allocationShare.create({
+      data: {
+        propertyGroupId: pgId,
+        runId: allocationRun.id,
+        unitId: wholeUnit.id,
+        leaseId: lease.id,
+        meterId: meter.id,
+        component: 'METERED',
+        segmentStart: day('2026-09-01'),
+        segmentEnd: day('2026-09-30'),
+        quantity: 142,
+        unitRate: 11.5,
+        amount: 1633,
+        disposition: 'BILL_TENANT',
+        computation: {},
+      },
+    });
+    const occupantCount = await prisma.leaseOccupantCount.create({
+      data: {
+        propertyGroupId: pgId,
+        leaseId: lease.id,
+        occupantCount: 2,
+        effectiveFrom: day('2026-09-01'),
+      },
+    });
+
     const reading = await prisma.utilityReading.create({
       data: {
+        meterId: meter.id,
         unitAddonId: unitAddon.id,
         propertyGroupId: pgId,
         readingDate: day('2026-09-30'),
@@ -518,6 +601,12 @@ export async function createOrgGraph(
       orgAddonCatalogId: orgAddonCatalog.id,
       unitAddonId: unitAddon.id,
       readingId: reading.id,
+      meterId: meter.id,
+      utilityAccountId: utilityAccount.id,
+      accountMemberId: accountMember.id,
+      allocationRunId: allocationRun.id,
+      allocationShareId: allocationShare.id,
+      occupantCountId: occupantCount.id,
       inquiryId: inquiry.id,
       notificationId: notification.id,
       auditId: audit.id,

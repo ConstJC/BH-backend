@@ -108,6 +108,15 @@ describe('authenticated endpoint sweep', () => {
     `/api/property-groups/${o.propertyGroupId}/payments?method=CASH&limit=5`,
     `/api/property-groups/${o.propertyGroupId}/payments/${o.paymentId}`,
     `/api/property-groups/${o.propertyGroupId}/deposits/pending`,
+    `/api/property-groups/${o.propertyGroupId}/properties/${o.propertyId}/meters`,
+    `/api/property-groups/${o.propertyGroupId}/meters/${o.meterId}/readings`,
+    `/api/property-groups/${o.propertyGroupId}/readings/worklist?propertyId=${o.propertyId}`,
+    `/api/property-groups/${o.propertyGroupId}/properties/${o.propertyId}/utility-accounts`,
+    `/api/property-groups/${o.propertyGroupId}/utility-accounts/${o.utilityAccountId}/members`,
+    `/api/property-groups/${o.propertyGroupId}/utility-accounts/${o.utilityAccountId}/runs`,
+    `/api/property-groups/${o.propertyGroupId}/allocation-runs/${o.allocationRunId}`,
+    `/api/property-groups/${o.propertyGroupId}/leases/${o.leaseId}/occupant-counts`,
+    `/api/property-groups/${o.propertyGroupId}/units/${o.wholeUnitId}/addons`,
     '/api/users/me',
   ];
 

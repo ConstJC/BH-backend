@@ -83,7 +83,12 @@ erDiagram
     Unit ||--o{ UnitAddon : "links"
     UnitSlot |o--o{ UnitAddon : "slot-level"
     UnitAddonCatalog ||--o{ UnitAddon : "defines"
-    UnitAddon ||--o{ UtilityReading : "metered by"
+    Unit |o--o{ Meter : "submetered by"
+    Meter ||--o{ UtilityReading : records
+    UnitAddonCatalog ||--o{ UtilityAccount : prices
+    UtilityAccount ||--o{ UtilityAccountMember : covers
+    UtilityAccount ||--o{ AllocationRun : computes
+    AllocationRun ||--o{ AllocationShare : splits
 
     PropertyGroup ||--o{ Tenant : "has"
     PropertyGroup ||--o{ Inquiry : "receives"
@@ -302,20 +307,72 @@ erDiagram
     }
     UtilityReading {
         string id PK
-        string unitAddonId FK
-        date readingDate "UK with addon"
+        string meterId FK
+        string unitAddonId FK "legacy, optional"
+        date readingDate "UK with meter, voided excluded"
+        enum kind "INITIAL|REGULAR|FINAL|ESTIMATE"
+        enum status "RECORDED|BILLED|VOIDED"
         decimal previousReading
         decimal currentReading "CHECK >= previous"
-        decimal ratePerUnit "snapshot"
-        string invoiceLineId FK "NULL = unbilled"
-        string readBy FK
+        string allocationRunId FK "NULL = unbilled"
+        string photoUrl "storage key"
+    }
+    Meter {
+        string id PK
+        string unitId FK "NULL unless SUBMETER"
+        string addonCatalogId FK
+        enum kind "MAIN|SUBMETER|COMMON_AREA"
+        decimal multiplier
+        date installedAt
+        date removedAt
+        string replacedByMeterId FK
+    }
+    UtilityAccount {
+        string id PK
+        string propertyId FK
+        string addonCatalogId FK
+        enum pricingMode "TARIFF (others unbuilt)"
+        decimal tariffRate
+        bool autoFinalize
+    }
+    UtilityAccountMember {
+        string accountId FK
+        string unitId FK
+        enum role "METERED|INCLUDED|..."
+        enum costSplitMode
+        date effectiveFrom
+        date effectiveUntil
+    }
+    AllocationRun {
+        string id PK
+        string accountId FK "one DRAFT per account"
+        enum status "DRAFT|FINALIZED|VOID"
+        string inputHash "stale-draft check"
+    }
+    AllocationShare {
+        string runId FK
+        string leaseId FK "NULL = vacancy"
+        decimal quantity
+        decimal amount
+        enum disposition "BILL_TENANT|OWNER_ABSORBS|DEPOSIT_DEDUCTION"
+        string invoiceLineId FK "bound at issue"
+    }
+    LeaseOccupantCount {
+        string leaseId FK
+        int occupantCount
+        date effectiveFrom
     }
     Property ||--o{ Unit : contains
     Unit ||--o{ UnitSlot : "bed spaces"
     Unit ||--o{ UnitAddon : links
     UnitSlot |o--o{ UnitAddon : "slot-level"
     UnitAddonCatalog ||--o{ UnitAddon : defines
-    UnitAddon ||--o{ UtilityReading : "metered by"
+    Unit |o--o{ Meter : "submetered by"
+    Meter ||--o{ UtilityReading : records
+    UnitAddonCatalog ||--o{ UtilityAccount : prices
+    UtilityAccount ||--o{ UtilityAccountMember : covers
+    UtilityAccount ||--o{ AllocationRun : computes
+    AllocationRun ||--o{ AllocationShare : splits
 ```
 
 `unitsConsumed` and `amountComputed` on readings are **GENERATED columns** Prisma can't write; read them via `UtilityReadingView`.
@@ -519,7 +576,7 @@ Issued invoices are immutable; changes go through `credit` / `void`. `BillingRun
 
 ## 7. DB objects Prisma cannot express
 
-Created in raw SQL migrations (`20260902231500_v4_mandatory_constraints`) and asserted by `npm run check:db` (25 objects):
+Created in raw SQL migrations (`20260902231500_v4_mandatory_constraints`) and asserted by `npm run check:db`:
 
 | Object | Guarantees |
 |---|---|
@@ -530,7 +587,11 @@ Created in raw SQL migrations (`20260902231500_v4_mandatory_constraints`) and as
 | `uq_invoice_number_org`, `uq_lease_number_org` | per-org number sequences |
 | `trg_allocation_within_payment` | allocations never exceed payment amount |
 | `uq_tenant_email_org`, `uq_tenant_phone_org` | tenant uniqueness per org, not global |
-| `uq_reading_addon_date` | one reading per add-on per date |
+| `uq_reading_meter_date` | one live reading per meter per date |
+| `uq_meter_unit_live`, `chk_meter_kind_unit`, `trg_meter_unit_in_property` | one live submeter per unit and utility; only submeters have a unit, in the meter's property |
+| `uq_account_member_live`, `trg_utility_member_rules` | a unit is in one account per utility |
+| `uq_allocation_draft_account` | one DRAFT run per account |
+| `uq_occupant_count_live`, `chk_occupant_count_positive` | one open headcount per lease, at least 1 |
 | `uq_subscription_org_live`, `uq_slot_label_unit`, `uq_unit_addon_live`, `uq_unit_number_property`, `uq_member_user_org`, `uq_user_default_address` | supporting uniqueness |
 | `InvoiceBalanceView`, `UtilityReadingView` | read paths for GENERATED columns |
 
