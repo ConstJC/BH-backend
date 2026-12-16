@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import type { Request } from 'express';
 import { PrismaService } from '../prisma/prisma.service';
+import type { AppRequest } from '../common/types/app-request';
 
 interface AccessCacheEntry {
   expiresAt: number;
@@ -105,15 +106,16 @@ export class AccessControlService {
   ): Promise<string | null> {
     const params = request.params ?? {};
 
-    if (typeof (request as any).propertyGroupId === 'string') {
-      return (request as any).propertyGroupId;
+    const { propertyGroupId } = request as AppRequest;
+    if (typeof propertyGroupId === 'string') {
+      return propertyGroupId;
     }
     if (typeof params.pgId === 'string') {
       return params.pgId;
     }
 
-    const routePath =
-      typeof request.route?.path === 'string' ? request.route.path : '';
+    const routeDef = request.route as { path?: unknown } | undefined;
+    const routePath = typeof routeDef?.path === 'string' ? routeDef.path : '';
 
     if (
       typeof params.id === 'string' &&

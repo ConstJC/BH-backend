@@ -19,9 +19,9 @@ describe('AppController', () => {
   describe('root', () => {
     it('reports the service identity', () => {
       expect(appController.getHello()).toMatchObject({
-        message: expect.any(String),
-        version: expect.any(String),
-        timestamp: expect.any(String),
+        message: expect.any(String) as string,
+        version: expect.any(String) as string,
+        timestamp: expect.any(String) as string,
       });
     });
   });

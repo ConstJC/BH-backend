@@ -1,6 +1,5 @@
 import {
   Injectable,
-  ForbiddenException,
   BadRequestException,
   ConflictException,
   NotFoundException,
@@ -9,7 +8,12 @@ import { ConfigService } from '@nestjs/config';
 import { unlink } from 'fs/promises';
 import { join } from 'path';
 import { PrismaService } from '../prisma/prisma.service';
-import { AuditAction, LeaseStatus, Prisma } from '../generated/prisma/client';
+import {
+  AuditAction,
+  LeaseStatus,
+  Prisma,
+  UnitStatus,
+} from '../generated/prisma/client';
 import { createAuditTrail } from '../common/helpers/audit.helper';
 import { checkSubscriptionLimit } from '../common/helpers/subscription-limit.helper';
 import { syncUnitStatus } from '../billing/billing-run.service';
@@ -45,7 +49,7 @@ export class PropertiesService {
       action: AuditAction.INSERT,
       tableName: 'properties',
       recordId: property.id,
-      newValues: property as any,
+      newValues: property as unknown as Prisma.InputJsonValue,
     });
     return property;
   }
@@ -144,8 +148,8 @@ export class PropertiesService {
       action: AuditAction.UPDATE,
       tableName: 'properties',
       recordId: propertyId,
-      oldValues: oldValues as any,
-      newValues: updated as any,
+      oldValues: oldValues,
+      newValues: updated as unknown as Prisma.InputJsonValue,
     });
     return updated;
   }
@@ -186,8 +190,8 @@ export class PropertiesService {
       action: AuditAction.UPDATE,
       tableName: 'properties',
       recordId: propertyId,
-      oldValues: { imageUrl: property.imageUrl } as any,
-      newValues: { imageUrl } as any,
+      oldValues: { imageUrl: property.imageUrl },
+      newValues: { imageUrl },
     });
     return updated;
   }
@@ -209,8 +213,8 @@ export class PropertiesService {
       action: AuditAction.UPDATE,
       tableName: 'properties',
       recordId: propertyId,
-      oldValues: { imageUrl: property.imageUrl } as any,
-      newValues: { imageUrl: null } as any,
+      oldValues: { imageUrl: property.imageUrl },
+      newValues: { imageUrl: null },
     });
     return updated;
   }
@@ -246,7 +250,7 @@ export class PropertiesService {
       action: AuditAction.DELETE,
       tableName: 'properties',
       recordId: propertyId,
-      oldValues: property as any,
+      oldValues: property as unknown as Prisma.InputJsonValue,
     });
   }
 
@@ -284,7 +288,7 @@ export class PropertiesService {
         occupancyMode,
         capacity,
         status: 'AVAILABLE',
-        metadata: (dto.metadata ?? undefined) as any,
+        metadata: dto.metadata as Prisma.InputJsonObject | undefined,
         slots:
           occupancyMode === 'SLOTTED'
             ? {
@@ -301,7 +305,7 @@ export class PropertiesService {
       action: AuditAction.INSERT,
       tableName: 'units',
       recordId: unit.id,
-      newValues: unit as any,
+      newValues: unit as unknown as Prisma.InputJsonValue,
     });
     return unit;
   }
@@ -356,8 +360,8 @@ export class PropertiesService {
   ) {
     const { page = 1, limit = 20 } = pagination;
     const skip = (page - 1) * limit;
-    const where: any = { propertyId, deletedAt: null };
-    if (status) where.status = status;
+    const where: Prisma.UnitWhereInput = { propertyId, deletedAt: null };
+    if (status) where.status = status as UnitStatus;
     const [items, total] = await Promise.all([
       this.prisma.unit.findMany({
         where,
@@ -396,11 +400,11 @@ export class PropertiesService {
   ) {
     const { page = 1, limit = 20 } = pagination;
     const skip = (page - 1) * limit;
-    const where: any = {
+    const where: Prisma.UnitWhereInput = {
       property: { propertyGroupId: pgId, deletedAt: null },
       deletedAt: null,
     };
-    if (status) where.status = status;
+    if (status) where.status = status as UnitStatus;
 
     const [items, total] = await Promise.all([
       this.prisma.unit.findMany({
@@ -552,7 +556,9 @@ export class PropertiesService {
           ...(dto.floorNumber != null && { floorNumber: dto.floorNumber }),
           ...(dto.maxOccupants != null && { maxOccupants: dto.maxOccupants }),
           ...(dto.status != null && { status: dto.status }),
-          ...(dto.metadata != null && { metadata: dto.metadata as any }),
+          ...(dto.metadata != null && {
+            metadata: dto.metadata as Prisma.InputJsonObject,
+          }),
         },
       });
       // A hand-set AVAILABLE only ever means "clear the override" — the true
@@ -566,8 +572,8 @@ export class PropertiesService {
       action: AuditAction.UPDATE,
       tableName: 'units',
       recordId: unitId,
-      oldValues: oldValues as any,
-      newValues: updated as any,
+      oldValues: oldValues,
+      newValues: updated as unknown as Prisma.InputJsonValue,
     });
     return updated;
   }
@@ -603,7 +609,7 @@ export class PropertiesService {
       action: AuditAction.DELETE,
       tableName: 'units',
       recordId: unitId,
-      oldValues: unit as any,
+      oldValues: unit as unknown as Prisma.InputJsonValue,
     });
   }
 }

@@ -10,6 +10,7 @@ import { Reflector } from '@nestjs/core';
 import { PrismaService } from '../../prisma/prisma.service';
 import { runAsSystem, setCurrentScope } from '../scope/org-scope.context';
 import { SYSTEM_SCOPE_KEY } from '../scope/system-scope.decorator';
+import type { AppRequest } from '../types/app-request';
 
 /**
  * Resolves :pgId once, for every request, and establishes the organization
@@ -42,7 +43,7 @@ export class OrgScopeGuard implements CanActivate {
       return true;
     }
 
-    const request = context.switchToHttp().getRequest();
+    const request = context.switchToHttp().getRequest<AppRequest>();
     const pgId: string | undefined = request.params?.pgId;
 
     // No :pgId and no @SystemScope: leave the scope unset. The route is free to

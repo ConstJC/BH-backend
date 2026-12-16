@@ -6,7 +6,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
-import { AuditAction, UserType } from '../generated/prisma/client';
+import { AuditAction, Prisma, UserType } from '../generated/prisma/client';
 import { createAuditTrail } from '../common/helpers/audit.helper';
 import { CreatePropertyGroupDto } from './dto/create-property-group.dto';
 import { UpdatePropertyGroupDto } from './dto/update-property-group.dto';
@@ -124,7 +124,7 @@ export class PropertyGroupsService {
           },
         },
       });
-      await createAuditTrail(tx as any, {
+      await createAuditTrail(tx, {
         userId,
         action: AuditAction.INSERT,
         tableName: 'property_groups',
@@ -217,8 +217,8 @@ export class PropertyGroupsService {
       action: AuditAction.UPDATE,
       tableName: 'property_groups',
       recordId: id,
-      oldValues: oldValues as any,
-      newValues: updated as any,
+      oldValues: oldValues,
+      newValues: updated as unknown as Prisma.InputJsonValue,
     });
     return updated;
   }
@@ -367,7 +367,7 @@ export class PropertyGroupsService {
         },
       });
 
-      await createAuditTrail(tx as any, {
+      await createAuditTrail(tx, {
         userId,
         action: AuditAction.INSERT,
         tableName: 'property_group_members',
@@ -451,8 +451,8 @@ export class PropertyGroupsService {
       action: AuditAction.UPDATE,
       tableName: 'property_group_members',
       recordId: memberId,
-      oldValues: { roleCode: member.role.code } as any,
-      newValues: { roleCode: dto.roleCode } as any,
+      oldValues: { roleCode: member.role.code },
+      newValues: { roleCode: dto.roleCode },
     });
     return updated;
   }
@@ -484,7 +484,7 @@ export class PropertyGroupsService {
       action: AuditAction.DELETE,
       tableName: 'property_group_members',
       recordId: memberId,
-      oldValues: { userId: member.userId, roleCode: member.role.code } as any,
+      oldValues: { userId: member.userId, roleCode: member.role.code },
     });
   }
 

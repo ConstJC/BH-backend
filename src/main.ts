@@ -126,4 +126,4 @@ async function bootstrap() {
   console.log(`🔗 API Base URL: http://localhost:${port}/api`);
 }
 
-bootstrap();
+void bootstrap();

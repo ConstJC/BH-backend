@@ -15,12 +15,7 @@ import { LeaseStatus } from '../generated/prisma/client';
  * owns it. Anything else is a 409.
  */
 export type LeaseTransition =
-  | 'commit'
-  | 'activate'
-  | 'expire'
-  | 'terminate'
-  | 'cancel'
-  | 'close';
+  'commit' | 'activate' | 'expire' | 'terminate' | 'cancel' | 'close';
 
 type TransitionSpec = {
   from: LeaseStatus[];

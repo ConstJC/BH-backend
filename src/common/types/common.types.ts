@@ -96,7 +96,8 @@ export interface PasswordResetEntity {
  * Base user entity combining all common user properties
  */
 export interface BaseUserEntity
-  extends SoftDeletableEntity,
+  extends
+    SoftDeletableEntity,
     ActiveEntity,
     EmailVerifiableEntity,
     PasswordResetEntity {
@@ -112,9 +113,7 @@ export interface BaseUserEntity
  * User entity without sensitive data
  */
 export interface SafeUserEntity
-  extends SoftDeletableEntity,
-    ActiveEntity,
-    EmailVerifiableEntity {
+  extends SoftDeletableEntity, ActiveEntity, EmailVerifiableEntity {
   id: string;
   email: string;
   firstName: string;

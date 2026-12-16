@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as nodemailer from 'nodemailer';
+import type SMTPTransport from 'nodemailer/lib/smtp-transport';
 
 @Injectable()
 export class MailService {
@@ -13,7 +14,7 @@ export class MailService {
     const smtpUser = this.configService.get<string>('smtp.user');
     const smtpPass = this.configService.get<string>('smtp.pass');
 
-    const transporterConfig: any = {
+    const transporterConfig: SMTPTransport.Options = {
       host: smtpHost,
       port: smtpPort,
       secure: false,

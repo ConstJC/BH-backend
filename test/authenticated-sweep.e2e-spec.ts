@@ -62,7 +62,11 @@ describe('authenticated endpoint sweep', () => {
         .post('/api/auth/login')
         .send({ email, password: FIXTURE_PASSWORD });
       expect(res.status).toBe(200);
-      const token = res.body?.data?.accessToken ?? res.body?.accessToken;
+      const body = res.body as {
+        data?: { accessToken?: string };
+        accessToken?: string;
+      };
+      const token = body.data?.accessToken ?? body.accessToken;
       expect(typeof token).toBe('string');
       return token as string;
     };
@@ -233,12 +237,11 @@ describe('authenticated endpoint sweep', () => {
       )
       .set('Authorization', `Bearer ${tokens.owner}`)
       .expect(200);
-    expect(typeof res.body.data.total).toBe('number');
-    expect(typeof res.body.data.balance).toBe('number');
-    expect(
-      res.body.data.lines.every(
-        (l: { amount: unknown }) => typeof l.amount === 'number',
-      ),
-    ).toBe(true);
+    const { data } = res.body as {
+      data: { total: unknown; balance: unknown; lines: { amount: unknown }[] };
+    };
+    expect(typeof data.total).toBe('number');
+    expect(typeof data.balance).toBe('number');
+    expect(data.lines.every((l) => typeof l.amount === 'number')).toBe(true);
   });
 });

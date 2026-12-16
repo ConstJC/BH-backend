@@ -25,14 +25,14 @@ describe('AppController (e2e)', () => {
   it('/ (GET) reports the service identity', async () => {
     const res = await request(app.getHttpServer()).get('/').expect(200);
     expect(res.body).toMatchObject({
-      message: expect.any(String),
-      version: expect.any(String),
+      message: expect.any(String) as string,
+      version: expect.any(String) as string,
     });
   });
 
   it('/health (GET) reports ok', async () => {
     const res = await request(app.getHttpServer()).get('/health').expect(200);
-    expect(res.body.status).toBe('ok');
+    expect((res.body as { status: string }).status).toBe('ok');
   });
 
   /**

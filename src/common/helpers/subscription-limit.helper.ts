@@ -21,11 +21,7 @@ import type {
  */
 
 export type LimitedResource =
-  | 'property'
-  | 'unit'
-  | 'unit_per_property'
-  | 'tenant'
-  | 'lease';
+  'property' | 'unit' | 'unit_per_property' | 'tenant' | 'lease';
 
 /**
  * Statuses that still permit creating new resources.

@@ -70,12 +70,12 @@ export interface PaginatedUsersResponse {
 /**
  * User role update response
  */
-export interface UpdateRoleResponse extends UserResponse {}
+export type UpdateRoleResponse = UserResponse;
 
 /**
  * User activation/deactivation response
  */
-export interface UserStatusResponse extends UserResponse {}
+export type UserStatusResponse = UserResponse;
 
 /**
  * User deletion response
@@ -87,7 +87,7 @@ export interface DeleteUserResponse {
 /**
  * User restoration response
  */
-export interface RestoreUserResponse extends UserResponse {}
+export type RestoreUserResponse = UserResponse;
 
 /**
  * Query parameters for user listing

@@ -28,7 +28,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       process.env.JWT_ACCESS_SECRET ||
       AUTH_CONSTANTS.JWT.DEFAULT_ACCESS_SECRET;
     super({
-      jwtFromRequest: (req) => jwtFromRequest(req),
+      jwtFromRequest: (req: Request) => jwtFromRequest(req),
       ignoreExpiration: false,
       secretOrKey: secret,
     });

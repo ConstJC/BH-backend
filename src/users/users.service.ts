@@ -1,7 +1,6 @@
 import {
   Injectable,
   NotFoundException,
-  ForbiddenException,
   BadRequestException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
@@ -14,7 +13,6 @@ import {
   UserStatusResponse,
   DeleteUserResponse,
   RestoreUserResponse,
-  UserListQuery,
   USER_RESPONSE_SELECT,
 } from './types';
 

@@ -9,6 +9,7 @@ import { Reflector } from '@nestjs/core';
 import { AccessControlService } from './access-control.service';
 import { REQUIRE_MENU_KEY } from './decorators/require-menu.decorator';
 import { REQUIRE_PERMISSION_KEY } from './decorators/require-permission.decorator';
+import type { AppRequest } from '../common/types/app-request';
 
 @Injectable()
 export class PlanAccessGuard implements CanActivate {
@@ -37,7 +38,7 @@ export class PlanAccessGuard implements CanActivate {
       return true;
     }
 
-    const request = context.switchToHttp().getRequest();
+    const request = context.switchToHttp().getRequest<AppRequest>();
     if (request.user?.userType === 'SYSTEM_ADMIN') {
       return true;
     }

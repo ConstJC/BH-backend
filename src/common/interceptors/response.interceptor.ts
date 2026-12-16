@@ -17,9 +17,10 @@ export interface ApiResponse<T> {
 }
 
 @Injectable()
-export class ResponseInterceptor<T>
-  implements NestInterceptor<T, ApiResponse<T>>
-{
+export class ResponseInterceptor<T> implements NestInterceptor<
+  T,
+  ApiResponse<T>
+> {
   private readonly logger = new Logger(ResponseInterceptor.name);
 
   intercept(
@@ -30,7 +31,7 @@ export class ResponseInterceptor<T>
     const request = context.switchToHttp().getRequest<Request>();
 
     return next.handle().pipe(
-      map((value) => {
+      map((value: unknown) => {
         const message = response.statusCode < 400 ? 'OK' : 'Error';
         this.logger.log(
           `Endpoint accessed: ${request.method} ${request.originalUrl} - Status: ${response.statusCode} (${message})`,
@@ -53,9 +54,9 @@ export class ResponseInterceptor<T>
         }
         // 204 No Content: some endpoints return nothing
         if (response.statusCode === 204) {
-          return payload;
+          return payload as ApiResponse<T>;
         }
-        return { data: payload };
+        return { data: payload } as ApiResponse<T>;
       }),
     );
   }

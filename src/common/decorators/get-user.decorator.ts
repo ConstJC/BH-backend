@@ -1,9 +1,9 @@
 import { createParamDecorator, ExecutionContext } from '@nestjs/common';
+import type { AppRequest, AuthenticatedUser } from '../types/app-request';
 
 export const GetUser = createParamDecorator(
-  (data: string | undefined, ctx: ExecutionContext) => {
-    const request = ctx.switchToHttp().getRequest();
-    const user = request.user;
+  (data: keyof AuthenticatedUser | undefined, ctx: ExecutionContext) => {
+    const user = ctx.switchToHttp().getRequest<AppRequest>().user;
 
     return data ? user?.[data] : user;
   },
