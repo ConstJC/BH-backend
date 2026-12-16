@@ -61,8 +61,7 @@ describe('every route has a resolvable organization scope', () => {
         );
         const classGuards = guardsOf(controller);
         const classScope = Reflect.getMetadata(SYSTEM_SCOPE_KEY, controller) as
-          | string
-          | undefined;
+          string | undefined;
         const classPublic = Boolean(
           Reflect.getMetadata(IS_PUBLIC_KEY, controller),
         );
@@ -85,8 +84,7 @@ describe('every route has a resolvable organization scope', () => {
             .join('/')}`;
 
           const methodScope = Reflect.getMetadata(SYSTEM_SCOPE_KEY, handler) as
-            | string
-            | undefined;
+            string | undefined;
           const guards = [...classGuards, ...guardsOf(handler)];
 
           routes.push({
