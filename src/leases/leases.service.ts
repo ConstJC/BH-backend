@@ -24,7 +24,6 @@ import {
   startOfDay,
   todayInTimezone,
 } from '../common/billing/billing-period.util';
-import { prorateRent } from '../common/billing/proration.util';
 import {
   InvoiceAssemblyService,
   recomputeTotals,
@@ -865,7 +864,7 @@ export class LeasesService {
    * books can close, and the endpoint returns 422 with the outstanding balance
    * if it has not.
    */
-  async close(leaseId: string, userId: string, _dto: CloseLeaseDto) {
+  async close(leaseId: string, userId: string, dto: CloseLeaseDto) {
     const lease = await this.requireLease(leaseId);
     const to = assertTransition(lease.status, 'close');
 
@@ -906,7 +905,10 @@ export class LeasesService {
         tableName: 'leases',
         recordId: leaseId,
         oldValues: { status: lease.status } as never,
-        newValues: { status: to } as never,
+        newValues: {
+          status: to,
+          ...(dto.notes && { notes: dto.notes }),
+        } as never,
       });
     });
 

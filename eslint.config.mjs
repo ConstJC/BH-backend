@@ -6,7 +6,9 @@ import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
   {
-    ignores: ['eslint.config.mjs'],
+    // The relation map is generated raw; `check:relations` compares it byte for
+    // byte, so prettier must not reformat it.
+    ignores: ['eslint.config.mjs', 'src/prisma/relation-map.generated.ts'],
   },
   eslint.configs.recommended,
   ...tseslint.configs.recommendedTypeChecked,

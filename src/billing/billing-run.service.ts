@@ -19,7 +19,7 @@ import {
   todayInTimezone,
 } from '../common/billing/billing-period.util';
 import { InvoiceAssemblyService } from './invoice-assembly.service';
-import { InvoicesService, leaseSelectForBilling } from './invoices.service';
+import { leaseSelectForBilling } from './invoices.service';
 import { InvoiceNumberService } from './invoice-number.service';
 
 export type BillingRunReport = {
@@ -392,7 +392,7 @@ export class BillingRunService {
                 description:
                   invoice.lease.lateFeeType === 'FLAT'
                     ? 'Late fee'
-                    : `Late fee — ${invoice.lease.lateFeeValue}% of the overdue balance`,
+                    : `Late fee — ${String(invoice.lease.lateFeeValue)}% of the overdue balance`,
                 quantity: money(1),
                 unitRate: fee,
                 amount: fee,

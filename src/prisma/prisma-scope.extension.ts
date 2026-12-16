@@ -213,7 +213,17 @@ export function orgScopeExtension() {
     name: 'renthub-org-scope',
     query: {
       $allModels: {
-        async $allOperations({ model, operation, args, query }: any) {
+        async $allOperations({
+          model,
+          operation,
+          args,
+          query,
+        }: {
+          model: string;
+          operation: string;
+          args: unknown;
+          query: (args: QueryArgs) => Promise<unknown>;
+        }) {
           const kind = (SCOPE_CONFIG as Record<string, ScopeKind | undefined>)[
             model
           ];
@@ -249,7 +259,7 @@ export function orgScopeExtension() {
           }
 
           if (!kind) {
-            return query(nextArgs);
+            return await query(nextArgs);
           }
 
           const scope = currentScope();
@@ -257,7 +267,7 @@ export function orgScopeExtension() {
             throw new MissingOrgScopeError(model, operation);
           }
           if (scope.kind === 'system') {
-            return query(nextArgs);
+            return await query(nextArgs);
           }
 
           const pgId = scope.propertyGroupId;
@@ -286,7 +296,7 @@ export function orgScopeExtension() {
             }
           }
 
-          return query(nextArgs);
+          return await query(nextArgs);
         },
       },
     },

@@ -265,10 +265,8 @@ export class DepositsService {
 
     return leases
       .map((lease) => {
-        const balance = add(
-          ...lease.depositLedger.map((entry) => entry.amount),
-        );
         const { depositLedger, ...rest } = lease;
+        const balance = add(...depositLedger.map((entry) => entry.amount));
         return {
           ...rest,
           depositBalance: Number(balance),

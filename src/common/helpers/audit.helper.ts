@@ -1,5 +1,4 @@
 import { AuditAction } from '../../generated/prisma/client';
-import type { PrismaClient } from '../../generated/prisma/client';
 import type { Prisma } from '../../generated/prisma/client';
 
 export interface AuditTrailParams {
@@ -15,7 +14,7 @@ export interface AuditTrailParams {
 }
 
 export async function createAuditTrail(
-  prisma: PrismaClient,
+  prisma: Prisma.TransactionClient,
   params: AuditTrailParams,
 ): Promise<void> {
   await prisma.auditTrail.create({

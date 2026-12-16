@@ -8,6 +8,7 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import {
   AuditAction,
+  Prisma,
   type TenantStatus,
   UserType,
 } from '../generated/prisma/client';
@@ -136,18 +137,19 @@ export class TenantsService {
           lastName,
           phone,
           email,
-          emergencyContact: (dto.emergencyContact ?? undefined) as any,
+          emergencyContact: (dto.emergencyContact ?? undefined) as
+            Prisma.InputJsonValue | undefined,
           status: 'ACTIVE',
           userId: tenantUser?.id ?? null,
         },
       });
 
-      await createAuditTrail(tx as any, {
+      await createAuditTrail(tx, {
         userId,
         action: AuditAction.INSERT,
         tableName: 'tenants',
         recordId: createdTenant.id,
-        newValues: createdTenant as any,
+        newValues: createdTenant,
       });
 
       return createdTenant;
@@ -334,8 +336,8 @@ export class TenantsService {
       action: AuditAction.UPDATE,
       tableName: 'tenants',
       recordId: tenantId,
-      oldValues: oldValues as any,
-      newValues: updated as any,
+      oldValues: oldValues,
+      newValues: updated as unknown as Prisma.InputJsonValue,
     });
     return updated;
   }
@@ -369,7 +371,7 @@ export class TenantsService {
       action: AuditAction.DELETE,
       tableName: 'tenants',
       recordId: tenantId,
-      oldValues: tenant as any,
+      oldValues: tenant as unknown as Prisma.InputJsonValue,
     });
   }
 }

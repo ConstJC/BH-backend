@@ -154,7 +154,11 @@ describe('unit status editing (access + lease dependency)', () => {
         .post('/api/auth/login')
         .send({ email, password: FIXTURE_PASSWORD });
       expect(res.status).toBe(200);
-      const token = res.body?.data?.accessToken ?? res.body?.accessToken;
+      const body = res.body as {
+        data?: { accessToken?: string };
+        accessToken?: string;
+      };
+      const token = body.data?.accessToken ?? body.accessToken;
       expect(typeof token).toBe('string');
       return token as string;
     };

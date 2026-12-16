@@ -53,9 +53,9 @@ function getCodeFromStatus(status: number): string {
 export function buildErrorBody(
   exception: unknown,
 ): StandardErrorResponse | { passthrough: Record<string, unknown> } {
-  const status =
+  const status: HttpStatus =
     exception instanceof HttpException
-      ? exception.getStatus()
+      ? (exception.getStatus() as HttpStatus)
       : HttpStatus.INTERNAL_SERVER_ERROR;
 
   let code = getCodeFromStatus(status);
@@ -152,9 +152,9 @@ export class AllExceptionsFilter implements ExceptionFilter {
     const response = ctx.getResponse<Response>();
     const request = ctx.getRequest<Request>();
 
-    const status =
+    const status: HttpStatus =
       exception instanceof HttpException
-        ? exception.getStatus()
+        ? (exception.getStatus() as HttpStatus)
         : HttpStatus.INTERNAL_SERVER_ERROR;
 
     if (status >= HttpStatus.INTERNAL_SERVER_ERROR) {

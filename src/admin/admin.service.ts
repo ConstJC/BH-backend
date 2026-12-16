@@ -8,6 +8,7 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import {
   AuditAction,
+  Prisma,
   UserRole,
   UserType,
   SubscriptionStatus,
@@ -71,7 +72,7 @@ export class AdminService {
   ) {}
 
   private async createPropertyGroupForOwnerTx(
-    tx: any,
+    tx: Prisma.TransactionClient,
     params: {
       actorUserId: string | null;
       ownerUserId: string;
@@ -169,7 +170,7 @@ export class AdminService {
         currencyCode: group.currencyCode,
         timezone: group.timezone,
         createdBy: params.ownerUserId,
-      } as any,
+      },
     });
 
     return group;
@@ -518,7 +519,7 @@ export class AdminService {
         },
       });
 
-      await createAuditTrail(tx as any, {
+      await createAuditTrail(tx, {
         userId: currentUserId,
         action: AuditAction.INSERT,
         tableName: 'users',
@@ -530,7 +531,7 @@ export class AdminService {
           role: user.role,
           userType: user.userType,
           isActive: user.isActive,
-        } as any,
+        },
       });
 
       let propertyGroupId: string | null = null;
@@ -890,12 +891,12 @@ export class AdminService {
       );
     }
     await this.issueInvite(id);
-    await createAuditTrail(this.prisma as any, {
+    await createAuditTrail(this.prisma, {
       userId: currentUserId,
       action: AuditAction.UPDATE,
       tableName: 'users',
       recordId: id,
-      newValues: { inviteResent: true } as any,
+      newValues: { inviteResent: true },
     });
     return { message: 'Invitation email sent' };
   }
@@ -948,12 +949,12 @@ export class AdminService {
         select: { id: true },
       });
 
-      await createAuditTrail(tx as any, {
+      await createAuditTrail(tx, {
         userId: currentUserId,
         action: AuditAction.INSERT,
         tableName: 'users',
         recordId: owner.id,
-        newValues: { email, userType: UserType.LANDLORD, invited: true } as any,
+        newValues: { email, userType: UserType.LANDLORD, invited: true },
       });
 
       return this.createPropertyGroupForOwnerTx(tx, {
@@ -1447,7 +1448,7 @@ export class AdminService {
         });
       }
 
-      await createAuditTrail(tx as any, {
+      await createAuditTrail(tx, {
         userId,
         action: AuditAction.INSERT,
         tableName: 'subscription_plans',
@@ -1461,7 +1462,7 @@ export class AdminService {
           maxTenants: data.maxTenants,
           menuCodes: data.menuCodes,
           permissionCodes: data.permissionCodes,
-        } as any,
+        },
       });
 
       return plan;
@@ -1687,7 +1688,7 @@ export class AdminService {
         ? [...(data.permissionCodes ?? [])]
         : oldAccess.permissionCodes;
 
-      await createAuditTrail(tx as any, {
+      await createAuditTrail(tx, {
         userId,
         action: AuditAction.UPDATE,
         tableName: 'subscription_plans',
@@ -1702,7 +1703,7 @@ export class AdminService {
           menuCodes: oldAccess.menuCodes,
           permissionCodes: oldAccess.permissionCodes,
           accessPolicyVersion: existing.accessPolicyVersion,
-        } as any,
+        },
         newValues: {
           name: plan.planName,
           priceAmount: Number(plan.priceAmount),
@@ -1715,7 +1716,7 @@ export class AdminService {
           accessPolicyVersion: shouldBumpPolicyVersion
             ? existing.accessPolicyVersion + 1
             : existing.accessPolicyVersion,
-        } as any,
+        },
       });
 
       return plan;
@@ -1846,8 +1847,8 @@ export class AdminService {
         tableName: r.tableName,
         recordId: r.recordId,
         action: r.action,
-        oldValues: (r.oldValues as any) ?? null,
-        newValues: (r.newValues as any) ?? null,
+        oldValues: r.oldValues ?? null,
+        newValues: r.newValues ?? null,
         performedBy: r.user
           ? { id: r.user.id, email: r.user.email, userType: r.user.userType }
           : null,
