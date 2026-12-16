@@ -622,8 +622,11 @@ describe('lease lifecycle (services + database)', () => {
     });
 
     it('reports which contributors are registered', () => {
-      // The Phase 1 / Phase 2 seam: rent only for now.
-      expect(assembly.registeredContributors).toEqual(['rent']);
+      expect(assembly.registeredContributors).toEqual([
+        'rent',
+        'addon-flat',
+        'utility-shares',
+      ]);
     });
   });
 

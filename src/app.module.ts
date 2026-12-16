@@ -15,6 +15,7 @@ import { PropertyGroupsModule } from './property-groups/property-groups.module';
 import { PropertiesModule } from './properties/properties.module';
 import { TenantsModule } from './tenants/tenants.module';
 import { LeasesModule } from './leases/leases.module';
+import { UtilitiesModule } from './utilities/utilities.module';
 import { BillingModule } from './billing/billing.module';
 import { DepositsModule } from './deposits/deposits.module';
 import { PaymentsModule } from './payments/payments.module';
@@ -51,6 +52,7 @@ import configuration from './config/configuration';
     TenantsModule,
     LeasesModule,
     BillingModule,
+    UtilitiesModule,
     DepositsModule,
     PaymentsModule,
     // The tenant portal API. v2.1 sent tenants to a route that was never

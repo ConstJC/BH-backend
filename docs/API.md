@@ -134,6 +134,31 @@ No `OrgRoleGuard`: any accepted member passes (plan permission still applies).
 
 Org rows are `UnitAddonCatalog` with `propertyGroupId`; platform rows have `NULL` and are read-only from an org.
 
+## Utilities — `/property-groups/:pgId` (JWT, OrgScope, OrgRole)
+
+Roles: **O**wner, **A**dmin, **S**taff.
+
+| Method | Path | Roles |
+|---|---|---|
+| GET · POST | `/properties/:propertyId/meters` | read O A S · write O A |
+| PATCH · POST | `/meters/:meterId` · `/meters/:meterId/replace` | O A |
+| GET · POST | `/meters/:meterId/readings` | O A S (STAFF must attach a photo) |
+| POST | `/readings/:readingId/void` | O A |
+| GET | `/readings/worklist?propertyId=&accountId=` | O A S |
+| POST | `/utility-photos` (multipart `photo`, ≤ 8 MB) | O A S |
+| GET · POST | `/properties/:propertyId/utility-accounts` | read O A S · write O A |
+| PATCH | `/utility-accounts/:accountId` | O A |
+| GET · PUT | `/utility-accounts/:accountId/members` | read O A S · write O A |
+| GET · POST | `/utility-accounts/:accountId/runs` | read O A S · compute O A |
+| GET | `/allocation-runs/:runId` | O A S |
+| POST | `/allocation-runs/:runId/finalize` | O A |
+| POST | `/allocation-runs/:runId/void` | O |
+| GET · POST | `/leases/:leaseId/occupant-counts` | read O A S · write O A |
+| GET · POST | `/units/:unitId/addons` | read O A S · write O A |
+| POST | `/unit-addons/:unitAddonId/end` | O A |
+
+`GET /api/files?key=&exp=&sig=` is public: the 15-minute signature is the authorization (local storage driver only).
+
 ## Tenant portal — `/me` (JWT, T: TENANT, SYS)
 
 | Method | Path |

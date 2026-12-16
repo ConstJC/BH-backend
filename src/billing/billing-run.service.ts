@@ -21,6 +21,8 @@ import {
 import { InvoiceAssemblyService } from './invoice-assembly.service';
 import { leaseSelectForBilling } from './invoices.service';
 import { InvoiceNumberService } from './invoice-number.service';
+import { RunsService } from '../utilities/runs.service';
+import { bindShares } from '../utilities/share-binding';
 
 export type BillingRunReport = {
   propertyGroupId: string;
@@ -33,6 +35,8 @@ export type BillingRunReport = {
   invoicesIssued: number;
   invoicesMarkedOverdue: number;
   lateFeesApplied: number;
+  utilityRunsFinalized: number;
+  utilityRunsNeedingReview: number;
   skipped: string[];
 };
 
@@ -64,6 +68,7 @@ export class BillingRunService {
     private readonly prisma: PrismaService,
     private readonly assembly: InvoiceAssemblyService,
     private readonly numbers: InvoiceNumberService,
+    private readonly utilityRuns: RunsService,
   ) {}
 
   async runForOrg(
@@ -89,10 +94,20 @@ export class BillingRunService {
       invoicesIssued: 0,
       invoicesMarkedOverdue: 0,
       lateFeesApplied: 0,
+      utilityRunsFinalized: 0,
+      utilityRunsNeedingReview: 0,
       skipped: [],
     };
 
     await this.advanceLeaseStates(today, report);
+    // Before assembly, so charges finalized now land on this cycle's drafts.
+    const utilities = await this.utilityRuns.prepareForBilling(
+      propertyGroupId,
+      today,
+    );
+    report.utilityRunsFinalized = utilities.finalized;
+    report.utilityRunsNeedingReview = utilities.needsReview;
+    report.skipped.push(...utilities.skipped);
     await this.assembleDueInvoices(today, org.currencyCode, report);
     await this.issueAtCutoff(today, report);
     await this.scanOverdue(today, report);
@@ -296,6 +311,7 @@ export class BillingRunService {
             version: { increment: 1 },
           },
         });
+        await bindShares(tx, draft.id);
 
         if (draft.lease.tenant.userId) {
           await tx.notification.create({

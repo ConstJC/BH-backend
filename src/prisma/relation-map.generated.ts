@@ -34,6 +34,46 @@ export const RELATION_MAP: Record<string, Record<string, RelationInfo>> = {
       "isList": false
     }
   },
+  "AllocationRun": {
+    "propertyGroup": {
+      "target": "PropertyGroup",
+      "isList": false
+    },
+    "account": {
+      "target": "UtilityAccount",
+      "isList": false
+    },
+    "shares": {
+      "target": "AllocationShare",
+      "isList": true
+    },
+    "readings": {
+      "target": "UtilityReading",
+      "isList": true
+    }
+  },
+  "AllocationShare": {
+    "propertyGroup": {
+      "target": "PropertyGroup",
+      "isList": false
+    },
+    "run": {
+      "target": "AllocationRun",
+      "isList": false
+    },
+    "lease": {
+      "target": "Lease",
+      "isList": false
+    },
+    "unitSlot": {
+      "target": "UnitSlot",
+      "isList": false
+    },
+    "invoiceLine": {
+      "target": "InvoiceLine",
+      "isList": false
+    }
+  },
   "AuditTrail": {
     "user": {
       "target": "User",
@@ -134,6 +174,10 @@ export const RELATION_MAP: Record<string, Record<string, RelationInfo>> = {
     "utilityReadings": {
       "target": "UtilityReading",
       "isList": true
+    },
+    "allocationShares": {
+      "target": "AllocationShare",
+      "isList": true
     }
   },
   "Lease": {
@@ -192,6 +236,14 @@ export const RELATION_MAP: Record<string, Record<string, RelationInfo>> = {
     "moveOutInspections": {
       "target": "MoveOutInspection",
       "isList": true
+    },
+    "occupantCounts": {
+      "target": "LeaseOccupantCount",
+      "isList": true
+    },
+    "allocationShares": {
+      "target": "AllocationShare",
+      "isList": true
     }
   },
   "LeaseDocument": {
@@ -208,6 +260,16 @@ export const RELATION_MAP: Record<string, Record<string, RelationInfo>> = {
       "isList": false
     }
   },
+  "LeaseOccupantCount": {
+    "propertyGroup": {
+      "target": "PropertyGroup",
+      "isList": false
+    },
+    "lease": {
+      "target": "Lease",
+      "isList": false
+    }
+  },
   "LeaseRentSchedule": {
     "lease": {
       "target": "Lease",
@@ -220,6 +282,36 @@ export const RELATION_MAP: Record<string, Record<string, RelationInfo>> = {
     "changedByUser": {
       "target": "User",
       "isList": false
+    }
+  },
+  "Meter": {
+    "propertyGroup": {
+      "target": "PropertyGroup",
+      "isList": false
+    },
+    "property": {
+      "target": "Property",
+      "isList": false
+    },
+    "unit": {
+      "target": "Unit",
+      "isList": false
+    },
+    "addonCatalog": {
+      "target": "UnitAddonCatalog",
+      "isList": false
+    },
+    "replacedBy": {
+      "target": "Meter",
+      "isList": false
+    },
+    "replaces": {
+      "target": "Meter",
+      "isList": false
+    },
+    "readings": {
+      "target": "UtilityReading",
+      "isList": true
     }
   },
   "MoveOutInspection": {
@@ -322,6 +414,14 @@ export const RELATION_MAP: Record<string, Record<string, RelationInfo>> = {
     "leases": {
       "target": "Lease",
       "isList": true
+    },
+    "meters": {
+      "target": "Meter",
+      "isList": true
+    },
+    "utilityAccounts": {
+      "target": "UtilityAccount",
+      "isList": true
     }
   },
   "PropertyGroup": {
@@ -411,6 +511,30 @@ export const RELATION_MAP: Record<string, Record<string, RelationInfo>> = {
     },
     "utilityReadings": {
       "target": "UtilityReading",
+      "isList": true
+    },
+    "meters": {
+      "target": "Meter",
+      "isList": true
+    },
+    "utilityAccounts": {
+      "target": "UtilityAccount",
+      "isList": true
+    },
+    "utilityAccountMembers": {
+      "target": "UtilityAccountMember",
+      "isList": true
+    },
+    "allocationRuns": {
+      "target": "AllocationRun",
+      "isList": true
+    },
+    "allocationShares": {
+      "target": "AllocationShare",
+      "isList": true
+    },
+    "leaseOccupantCounts": {
+      "target": "LeaseOccupantCount",
       "isList": true
     },
     "inquiries": {
@@ -576,6 +700,14 @@ export const RELATION_MAP: Record<string, Record<string, RelationInfo>> = {
     "inquiries": {
       "target": "Inquiry",
       "isList": true
+    },
+    "meters": {
+      "target": "Meter",
+      "isList": true
+    },
+    "utilityAccountMembers": {
+      "target": "UtilityAccountMember",
+      "isList": true
     }
   },
   "UnitAddon": {
@@ -608,6 +740,14 @@ export const RELATION_MAP: Record<string, Record<string, RelationInfo>> = {
     "unitAddons": {
       "target": "UnitAddon",
       "isList": true
+    },
+    "meters": {
+      "target": "Meter",
+      "isList": true
+    },
+    "utilityAccounts": {
+      "target": "UtilityAccount",
+      "isList": true
     }
   },
   "UnitSlot": {
@@ -629,6 +769,10 @@ export const RELATION_MAP: Record<string, Record<string, RelationInfo>> = {
     },
     "inquiries": {
       "target": "Inquiry",
+      "isList": true
+    },
+    "allocationShares": {
+      "target": "AllocationShare",
       "isList": true
     }
   },
@@ -708,9 +852,53 @@ export const RELATION_MAP: Record<string, Record<string, RelationInfo>> = {
       "isList": false
     }
   },
+  "UtilityAccount": {
+    "propertyGroup": {
+      "target": "PropertyGroup",
+      "isList": false
+    },
+    "property": {
+      "target": "Property",
+      "isList": false
+    },
+    "addonCatalog": {
+      "target": "UnitAddonCatalog",
+      "isList": false
+    },
+    "members": {
+      "target": "UtilityAccountMember",
+      "isList": true
+    },
+    "runs": {
+      "target": "AllocationRun",
+      "isList": true
+    }
+  },
+  "UtilityAccountMember": {
+    "propertyGroup": {
+      "target": "PropertyGroup",
+      "isList": false
+    },
+    "account": {
+      "target": "UtilityAccount",
+      "isList": false
+    },
+    "unit": {
+      "target": "Unit",
+      "isList": false
+    }
+  },
   "UtilityReading": {
     "unitAddon": {
       "target": "UnitAddon",
+      "isList": false
+    },
+    "meter": {
+      "target": "Meter",
+      "isList": false
+    },
+    "allocationRun": {
+      "target": "AllocationRun",
       "isList": false
     },
     "propertyGroup": {
@@ -732,6 +920,7 @@ export const RELATION_MAP: Record<string, Record<string, RelationInfo>> = {
 export const SOFT_DELETABLE_MODELS: ReadonlySet<string> = new Set([
   "AccessMenu",
   "AccessRole",
+  "AllocationRun",
   "DepositLedger",
   "FeatureMenu",
   "FeaturePermission",
@@ -741,6 +930,7 @@ export const SOFT_DELETABLE_MODELS: ReadonlySet<string> = new Set([
   "Lease",
   "LeaseDocument",
   "LeaseRentSchedule",
+  "Meter",
   "MoveOutInspection",
   "Notification",
   "OrgRole",
@@ -762,5 +952,7 @@ export const SOFT_DELETABLE_MODELS: ReadonlySet<string> = new Set([
   "UnitSlot",
   "User",
   "UserAddress",
+  "UtilityAccount",
+  "UtilityAccountMember",
   "UtilityReading"
 ]);

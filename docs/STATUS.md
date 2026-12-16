@@ -16,6 +16,7 @@
 | Payments | record, confirm/reject, allocate, refund |
 | Deposits | append-only ledger, move-out inspection, pending list |
 | Add-on catalog | org + platform catalogs (`UnitAddonCatalog`) |
+| Utilities (U1 + U2) | meters, readings with photos, fixed-rate accounts, allocation runs, billing contributors, flat unit add-ons, headcounts (added 2026-12-16) |
 | Tenant portal API | `/me`, `/me/invoices`, `/me/payments` |
 | Platform admin | users, orgs, subscriptions, plans, access catalogs, audit |
 | Settings → Roles/Menus | **config only** — D-04 |
@@ -26,16 +27,15 @@
 
 | Area | What exists | What's missing |
 |---|---|---|
-| Invoice assembly | line-contributor interface + **rent contributor only** | add-on / utility contributors → invoices never include electricity/water/add-on lines yet |
-| Add-ons | catalog CRUD; `UnitAddon` is only *read* (an `include` in `properties.service`) | no API to **link** an add-on to a unit, none to **record meter readings** |
+| Utilities | fixed-rate submeter billing | provider bills, shared-meter residuals, estimates, cash collection (U3+); shares for departed tenants are flagged but **not** deducted from the deposit automatically |
 | Notifications | rows written on billing/payment/deposit events | no delivery worker (channels EMAIL/SMS/PUSH are modelled, not sent) |
 | Mail | Nodemailer SMTP, direct send | spec says queued; not queued |
-| Uploads | Multer to local `uploads/` | object storage — dev-only, must not reach production |
+| Uploads | meter photos use `StorageService`; property images are Multer to local `uploads/` | move property images to object storage |
 | Audit | `createAuditTrail()` used by several services | not universal; check the service you touch |
 
 ## Schema exists, **no API or service** yet
 
-`Inquiry` (public listing → tenant conversion), `UtilityReading` (+ `UtilityReadingView`), `PaymentTransaction` (gateway attempts), `LeaseDocument` (upload API), `UserAddress`, `UnitAddon` (write path), `SubscriptionInvoice` (dunning), `SubscriptionEvent` (nothing writes it, including admin plan changes). Verify with grep before assuming.
+`Inquiry` (public listing → tenant conversion), `PaymentTransaction` (gateway attempts), `LeaseDocument` (upload API), `UserAddress`, `SubscriptionInvoice` (dunning), `SubscriptionEvent` (nothing writes it, including admin plan changes). Verify with grep before assuming.
 
 ## Planned / unapproved (do not treat as present)
 
@@ -43,7 +43,7 @@
 |---|---|---|
 | Caretaker role (`CaretakerAssignment`, `CaretakerScopeGuard`) | legacy `../../docs/caretaker-module-spec.md`, `ARCHITECTURE.md`, `DATABASE-DESIGN.md` | spec approval; D-10 |
 | Auto bill reminders (`BillingReminderSetting`, `UPCOMING_BILL_REMINDER`) | same | needs worker (D-06) + spec |
-| Utility allocation | legacy `../../docs/utility-allocation-spec.md` | spec approval; needs meter-reading API + contributors |
+| Utility allocation U3+ | legacy `../../docs/utility-allocation-spec.md` | U1 + U2 are built (D-13) |
 | Roles/Menus enforcement + permission matrix | D-04 | separate spec |
 | Worker process (BullMQ/Redis) | legacy SPEC §2, §6 | Redis is provisioned in compose but unused |
 | Payment gateway (PayMongo) + webhooks | legacy SPEC §7 Phase 3 | not started |
