@@ -25,7 +25,10 @@ export class PrismaService
 
   constructor() {
     const pool = new Pool({
-      connectionString: process.env.DATABASE_URL,
+      // A pooled URL, when the host provides one, is for application traffic;
+      // DATABASE_URL stays the direct one that migrations use.
+      connectionString:
+        process.env.DATABASE_URL_POOLED || process.env.DATABASE_URL,
       max: 10,
       idleTimeoutMillis: 5000,
       connectionTimeoutMillis: 5000,

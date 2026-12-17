@@ -10,10 +10,12 @@ import {
   PutObjectCommand,
   S3Client,
 } from '@aws-sdk/client-s3';
+import { BlobNotFoundError, del, get, head, put } from '@vercel/blob';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
-import { mkdir, stat, writeFile } from 'node:fs/promises';
-import { dirname, resolve, sep } from 'node:path';
+import { mkdir, stat, unlink, writeFile } from 'node:fs/promises';
+import { dirname, join, resolve, sep } from 'node:path';
+import { Readable } from 'node:stream';
 
 /** Signed links are for viewing now, not for keeping. */
 const URL_TTL_SECONDS = 15 * 60;
@@ -43,11 +45,22 @@ const IMAGE_TYPES: {
   },
 ];
 
+/** Where public images live when they are kept on this server's disk. */
+const publicUploadsDir = () => resolve(process.cwd(), 'uploads');
+const PUBLIC_UPLOADS_URL = '/uploads/';
+
+export type StoredFile =
+  { path: string } | { stream: Readable; contentType: string };
+
 export const PHOTO_KEY_PATTERN =
   /^[a-z0-9_]+\/utility\/[0-9a-f-]{36}\.(jpg|png|webp)$/i;
 
 /**
  * Private object storage.
+ *
+ * STORAGE_DRIVER=blob uses Vercel Blob: a private store for these files and a
+ * public store for property images. Vercel supplies BLOB_STORE_ID and the
+ * credentials for it at run time.
  *
  * STORAGE_DRIVER=s3 talks to any S3-compatible service. The default `local`
  * driver is for development only and refuses to run in production: files on
@@ -55,15 +68,19 @@ export const PHOTO_KEY_PATTERN =
  */
 @Injectable()
 export class StorageService {
-  private readonly driver =
-    process.env.STORAGE_DRIVER === 's3' ? 's3' : 'local';
+  private readonly driver: 'blob' | 's3' | 'local' =
+    process.env.STORAGE_DRIVER === 'blob'
+      ? 'blob'
+      : process.env.STORAGE_DRIVER === 's3'
+        ? 's3'
+        : 'local';
   private readonly localDir = resolve(
     process.env.STORAGE_LOCAL_DIR || 'storage',
   );
   private readonly bucket = process.env.S3_BUCKET ?? '';
   private client?: S3Client;
 
-  async putImage(prefix: string, data: Buffer): Promise<string> {
+  private imageType(data: Buffer) {
     const type = IMAGE_TYPES.find((candidate) => candidate.magic(data));
     if (!type) {
       // Checked on the bytes: the declared mime type is the uploader's claim.
@@ -71,6 +88,12 @@ export class StorageService {
         'Only JPEG, PNG, or WEBP images are allowed',
       );
     }
+    return type;
+  }
+
+  /** Stores a file that is only ever served through a signed link. */
+  async putImage(prefix: string, data: Buffer): Promise<string> {
+    const type = this.imageType(data);
     const key = `${prefix}/${randomUUID()}.${type.ext}`;
 
     if (this.driver === 's3') {
@@ -82,6 +105,11 @@ export class StorageService {
           ContentType: type.mime,
         }),
       );
+      return key;
+    }
+
+    if (this.driver === 'blob') {
+      await put(key, data, { access: 'private', contentType: type.mime });
       return key;
     }
 
@@ -98,6 +126,8 @@ export class StorageService {
         await this.s3().send(
           new HeadObjectCommand({ Bucket: this.bucket, Key: key }),
         );
+      } else if (this.driver === 'blob') {
+        await head(key);
       } else {
         await stat(this.localPath(key));
       }
@@ -106,6 +136,7 @@ export class StorageService {
       const name = (error as { name?: string; code?: string }).name;
       const code = (error as { code?: string }).code;
       if (name === 'NotFound' || code === 'ENOENT') return false;
+      if (error instanceof BlobNotFoundError) return false;
       throw error;
     }
   }
@@ -128,12 +159,19 @@ export class StorageService {
     return `${base}/api/files?${query.toString()}`;
   }
 
-  /** Resolves a signed local link to a file path, or refuses it. */
-  async openLocal(key: string, expires: number, signature: string) {
+  /**
+   * Resolves a signed link to the file behind it, or refuses it. Used by the
+   * local and blob drivers; S3 signs its own links.
+   */
+  async openSigned(
+    key: string,
+    expires: number,
+    signature: string,
+  ): Promise<StoredFile> {
     const expected = Buffer.from(this.sign(key, expires));
     const given = Buffer.from(signature ?? '');
     if (
-      this.driver !== 'local' ||
+      this.driver === 's3' ||
       !Number.isFinite(expires) ||
       expires < Date.now() / 1000 ||
       expected.length !== given.length ||
@@ -142,11 +180,81 @@ export class StorageService {
       // Indistinguishable from a missing file on purpose.
       throw new NotFoundException('File not found');
     }
+    if (this.driver === 'blob') {
+      const blob = await get(key, { access: 'private' });
+      if (blob?.statusCode !== 200) {
+        throw new NotFoundException('File not found');
+      }
+      return {
+        stream: Readable.fromWeb(
+          blob.stream as Parameters<typeof Readable.fromWeb>[0],
+        ),
+        contentType: blob.blob.contentType,
+      };
+    }
     const path = this.localPath(key);
     if (!(await this.exists(key))) {
       throw new NotFoundException('File not found');
     }
-    return path;
+    return { path };
+  }
+
+  /**
+   * Stores an image anyone with its URL may see (a property photo) and returns
+   * that URL.
+   */
+  async putPublicImage(folder: string, data: Buffer): Promise<string> {
+    const type = this.imageType(data);
+    const name = `${folder}/${randomUUID()}.${type.ext}`;
+
+    if (this.driver === 'blob') {
+      const blob = await put(name, data, {
+        access: 'public',
+        contentType: type.mime,
+        storeId: this.publicStoreId(),
+      });
+      return blob.url;
+    }
+
+    // The local and s3 drivers have no public bucket: these stay on disk and
+    // are served from /uploads. The directory is created here, not at start-up,
+    // because some hosts have a read-only file system.
+    const path = join(publicUploadsDir(), name);
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, data);
+    const base = process.env.APP_URL ?? 'http://localhost:3002';
+    return `${base}${PUBLIC_UPLOADS_URL}${name}`;
+  }
+
+  /** Removes an image stored by putPublicImage. Never fails the caller. */
+  async deletePublicImage(url: string): Promise<void> {
+    try {
+      if (url.includes('.public.blob.vercel-storage.com/')) {
+        if (this.driver === 'blob') {
+          await del(url, { storeId: this.publicStoreId() });
+        }
+        return;
+      }
+      const name = url.split(PUBLIC_UPLOADS_URL)[1];
+      if (!name) return;
+      const dir = publicUploadsDir();
+      const path = resolve(dir, name);
+      if (path.startsWith(dir + sep)) await unlink(path);
+    } catch {
+      // Already gone: the record no longer points at it either way.
+    }
+  }
+
+  private publicStoreId(): string {
+    // Vercel names the variable after the prefix chosen when connecting.
+    const storeId =
+      process.env.PUBLIC_STORE_ID || process.env.PUBLIC_BLOB_STORE_ID;
+    if (!storeId) {
+      throw new ServiceUnavailableException(
+        'Public image storage is not configured: PUBLIC_STORE_ID is not set',
+      );
+    }
+    return storeId;
   }
 
   private sign(key: string, expires: number): string {
@@ -173,7 +281,7 @@ export class StorageService {
   private assertLocalAllowed(): void {
     if (process.env.NODE_ENV === 'production') {
       throw new ServiceUnavailableException(
-        'Object storage is not configured: set STORAGE_DRIVER=s3',
+        'Object storage is not configured: set STORAGE_DRIVER to blob or s3',
       );
     }
   }
