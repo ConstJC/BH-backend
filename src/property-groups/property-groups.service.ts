@@ -551,6 +551,13 @@ export class PropertyGroupsService {
   async getOverviewStats(propertyGroupId: string) {
     const thirtyDaysOut = new Date();
     thirtyDaysOut.setDate(thirtyDaysOut.getDate() + 30);
+    const now = new Date();
+    const monthStart = new Date(
+      Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1),
+    );
+    const trendStart = new Date(
+      Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 5, 1),
+    );
 
     const [
       totalProperties,
@@ -563,6 +570,9 @@ export class PropertyGroupsService {
       unpaidInvoices,
       overdueInvoices,
       depositLiability,
+      pendingReviewPayments,
+      recentPayments,
+      recentInvoices,
     ] = await Promise.all([
       this.prisma.property.count({ where: { propertyGroupId } }),
       this.prisma.unit.groupBy({
@@ -606,7 +616,54 @@ export class PropertyGroupsService {
         where: { propertyGroupId },
         _sum: { amount: true },
       }),
+      // Tenant-submitted payments waiting for the landlord to confirm.
+      this.prisma.payment.count({
+        where: { propertyGroupId, status: 'PENDING_REVIEW', deletedAt: null },
+      }),
+      // Six months of receipts and bills for the collected-vs-billed chart.
+      this.prisma.payment.findMany({
+        where: {
+          propertyGroupId,
+          status: 'CONFIRMED',
+          deletedAt: null,
+          receivedAt: { gte: trendStart },
+        },
+        select: { receivedAt: true, amount: true },
+      }),
+      this.prisma.invoice.findMany({
+        where: {
+          propertyGroupId,
+          deletedAt: null,
+          status: { in: ['ISSUED', 'PARTIAL', 'PAID', 'OVERDUE'] },
+          periodStart: { gte: trendStart },
+        },
+        select: { periodStart: true, total: true },
+      }),
     ]);
+
+    // Oldest first, "YYYY-MM"; months with no activity stay at zero.
+    const collectionTrend = Array.from({ length: 6 }, (_, i) => ({
+      month: new Date(
+        Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 5 + i, 1),
+      )
+        .toISOString()
+        .slice(0, 7),
+      billed: 0,
+      collected: 0,
+    }));
+    const bucket = (date: Date) =>
+      collectionTrend.find((m) => m.month === date.toISOString().slice(0, 7));
+    for (const p of recentPayments) {
+      const m = bucket(p.receivedAt);
+      if (m) m.collected += Number(p.amount);
+    }
+    for (const inv of recentInvoices) {
+      const m = bucket(inv.periodStart);
+      if (m) m.billed += Number(inv.total);
+    }
+    const collectedThisMonth = recentPayments
+      .filter((p) => p.receivedAt >= monthStart)
+      .reduce((sum, p) => sum + Number(p.amount), 0);
 
     const countOf = <T extends { _count: { _all: number } }>(
       rows: T[],
@@ -635,6 +692,12 @@ export class PropertyGroupsService {
       activeLeases,
       expiringLeases,
       totalRevenue: Number(revenue._sum.amount ?? 0),
+      collectedThisMonth,
+      pendingReviewPayments,
+      collectionTrend,
+      unitStatusCounts: Object.fromEntries(
+        unitsByStatus.map((row) => [row.status, row._count._all]),
+      ) as Record<string, number>,
       arrears: Number(arrears._sum.balance ?? 0),
       unpaidInvoices,
       overdueInvoices,
