@@ -1280,6 +1280,209 @@ export class AdminService {
     };
   }
 
+  /**
+   * Platform dashboard numbers, computed server-side so the tiles are not
+   * limited to a page of rows. Revenue is normalized to a monthly figure
+   * (ANNUAL plans / 12) and counts only ACTIVE subscriptions; PAST_DUE and
+   * GRACE are reported as revenue at risk instead.
+   */
+  async getDashboardStats() {
+    // Most urgent first.
+    const ATTENTION_ORDER = [
+      'PAST_DUE',
+      'GRACE',
+      'SUSPENDED',
+      'OVER_LIMIT',
+      'CANCELS_AT_PERIOD_END',
+    ];
+    const DAY = 86_400_000;
+    const now = new Date();
+    const in7 = new Date(now.getTime() + 7 * DAY);
+    const in30 = new Date(now.getTime() + 30 * DAY);
+    const ago30 = new Date(now.getTime() - 30 * DAY);
+    const monthStart = new Date(
+      Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1),
+    );
+    const trendStart = new Date(
+      Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 5, 1),
+    );
+
+    const [subs, invoices, failedPayments, propertyGroups] = await Promise.all([
+      this.prisma.subscription.findMany({
+        where: { deletedAt: null },
+        select: {
+          id: true,
+          status: true,
+          currentPeriodEnd: true,
+          trialEndsAt: true,
+          cancelAtPeriodEnd: true,
+          isOverLimit: true,
+          updatedAt: true,
+          propertyGroup: { select: { id: true, groupName: true } },
+          subscriptionPlan: {
+            select: {
+              planName: true,
+              priceAmount: true,
+              billingInterval: true,
+            },
+          },
+        },
+      }),
+      this.prisma.subscriptionInvoice.findMany({
+        where: {
+          deletedAt: null,
+          issuedAt: { gte: trendStart },
+          amountPaid: { gt: 0 },
+        },
+        select: { issuedAt: true, amountPaid: true },
+      }),
+      this.prisma.subscriptionEvent.count({
+        where: { eventType: 'PAYMENT_FAILED', createdAt: { gte: monthStart } },
+      }),
+      this.prisma.propertyGroup.count({ where: { deletedAt: null } }),
+    ]);
+
+    const statusCounts: Record<string, number> = {};
+    const byPlan = new Map<
+      string,
+      { plan: string; subscribers: number; mrr: number }
+    >();
+    const attention: {
+      subscriptionId: string;
+      propertyGroupId: string;
+      groupName: string;
+      planName: string;
+      reason: string;
+      date: string | null;
+    }[] = [];
+    const trials: {
+      subscriptionId: string;
+      propertyGroupId: string;
+      groupName: string;
+      planName: string;
+      trialEndsAt: string;
+    }[] = [];
+    let mrr = 0;
+    let atRiskMrr = 0;
+    let upcomingRenewals = 0;
+    let churned = 0;
+    let retained = 0;
+
+    for (const s of subs) {
+      statusCounts[s.status] = (statusCounts[s.status] ?? 0) + 1;
+      const plan = s.subscriptionPlan;
+      const monthly =
+        Number(plan.priceAmount) / (plan.billingInterval === 'ANNUAL' ? 12 : 1);
+      const who = {
+        subscriptionId: s.id,
+        propertyGroupId: s.propertyGroup.id,
+        groupName: s.propertyGroup.groupName,
+        planName: plan.planName,
+      };
+
+      if (s.status === 'ACTIVE') {
+        mrr += monthly;
+        const row = byPlan.get(plan.planName) ?? {
+          plan: plan.planName,
+          subscribers: 0,
+          mrr: 0,
+        };
+        row.subscribers += 1;
+        row.mrr += monthly;
+        byPlan.set(plan.planName, row);
+
+        const end = s.currentPeriodEnd.getTime();
+        if (
+          !s.cancelAtPeriodEnd &&
+          end > now.getTime() &&
+          end <= in30.getTime()
+        )
+          upcomingRenewals += 1;
+        if (s.cancelAtPeriodEnd)
+          attention.push({
+            ...who,
+            reason: 'CANCELS_AT_PERIOD_END',
+            date: s.currentPeriodEnd.toISOString(),
+          });
+      }
+      if (s.status === 'PAST_DUE' || s.status === 'GRACE') atRiskMrr += monthly;
+      if (['ACTIVE', 'PAST_DUE', 'GRACE'].includes(s.status)) retained += 1;
+
+      // ponytail: updatedAt stands in for "when it churned"; add a
+      // status-change timestamp if churn needs to be exact.
+      if (
+        (s.status === 'CANCELED' || s.status === 'EXPIRED') &&
+        s.updatedAt >= ago30
+      )
+        churned += 1;
+
+      if (s.status === 'PAST_DUE' || s.status === 'GRACE')
+        attention.push({
+          ...who,
+          reason: s.status,
+          date: s.currentPeriodEnd.toISOString(),
+        });
+      else if (s.status === 'SUSPENDED')
+        attention.push({ ...who, reason: 'SUSPENDED', date: null });
+      if (s.isOverLimit && s.status !== 'SUSPENDED')
+        attention.push({ ...who, reason: 'OVER_LIMIT', date: null });
+
+      if (
+        s.status === 'TRIALING' &&
+        s.trialEndsAt &&
+        s.trialEndsAt >= now &&
+        s.trialEndsAt <= in7
+      )
+        trials.push({ ...who, trialEndsAt: s.trialEndsAt.toISOString() });
+    }
+
+    const revenueByMonth = new Map<string, number>();
+    for (let i = 0; i < 6; i++) {
+      const d = new Date(
+        Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 5 + i, 1),
+      );
+      revenueByMonth.set(d.toISOString().slice(0, 7), 0);
+    }
+    for (const inv of invoices) {
+      const key = inv.issuedAt.toISOString().slice(0, 7);
+      if (revenueByMonth.has(key))
+        revenueByMonth.set(
+          key,
+          (revenueByMonth.get(key) ?? 0) + Number(inv.amountPaid),
+        );
+    }
+
+    attention.sort(
+      (a, b) =>
+        ATTENTION_ORDER.indexOf(a.reason) - ATTENTION_ORDER.indexOf(b.reason),
+    );
+    trials.sort((a, b) => a.trialEndsAt.localeCompare(b.trialEndsAt));
+    const base = churned + retained;
+
+    return {
+      data: {
+        mrr,
+        atRiskMrr,
+        churnRate: base === 0 ? 0 : (churned / base) * 100,
+        propertyGroups,
+        activeSubscriptions: statusCounts.ACTIVE ?? 0,
+        upcomingRenewals,
+        failedPayments,
+        statusCounts,
+        revenueTrend: [...revenueByMonth].map(([month, revenue]) => ({
+          month,
+          revenue,
+        })),
+        revenueByPlan: [...byPlan.values()].sort((a, b) => b.mrr - a.mrr),
+        attention: {
+          total: attention.length,
+          items: attention.slice(0, 8),
+        },
+        trialsEnding: { total: trials.length, items: trials.slice(0, 8) },
+      },
+    };
+  }
+
   async getSubscriptions(params: {
     page: number;
     limit: number;

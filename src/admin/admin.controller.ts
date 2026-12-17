@@ -131,6 +131,11 @@ export class AdminController {
     return this.adminService.getPropertyGroupDetails(id);
   }
 
+  @Get('stats')
+  async getDashboardStats() {
+    return this.adminService.getDashboardStats();
+  }
+
   @Get('subscriptions')
   async getSubscriptions(
     @Query('page') page = 1,
