@@ -15,14 +15,20 @@ export class FilesController {
 
   @Public()
   @Get()
-  @ApiOperation({ summary: 'Download a file by signed link (local storage)' })
+  @ApiOperation({ summary: 'Download a file by signed link' })
   async download(
     @Query('key') key: string,
     @Query('exp') exp: string,
     @Query('sig') sig: string,
     @Res() response: Response,
   ) {
-    const path = await this.storage.openLocal(String(key), Number(exp), sig);
-    response.sendFile(path);
+    const file = await this.storage.openSigned(String(key), Number(exp), sig);
+    if ('path' in file) {
+      response.sendFile(file.path);
+      return;
+    }
+    response.setHeader('Content-Type', file.contentType);
+    response.setHeader('Cache-Control', 'private, no-cache');
+    file.stream.pipe(response);
   }
 }

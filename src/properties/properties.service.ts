@@ -4,9 +4,6 @@ import {
   ConflictException,
   NotFoundException,
 } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
-import { unlink } from 'fs/promises';
-import { join } from 'path';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   AuditAction,
@@ -22,13 +19,13 @@ import { UpdatePropertyDto } from './dto/update-property.dto';
 import { CreateUnitDto } from './dto/create-unit.dto';
 import { UpdateUnitDto } from './dto/update-unit.dto';
 import { PaginationDto, PaginationMeta } from '../common/dto/pagination.dto';
-import { PROPERTY_IMAGES_DIR } from './property-image.multer';
+import { StorageService } from '../storage/storage.service';
 
 @Injectable()
 export class PropertiesService {
   constructor(
     private prisma: PrismaService,
-    private configService: ConfigService,
+    private storage: StorageService,
   ) {}
 
   async createProperty(pgId: string, userId: string, dto: CreatePropertyDto) {
@@ -154,17 +151,6 @@ export class PropertiesService {
     return updated;
   }
 
-  private async deleteImageFile(imageUrl: string | null) {
-    if (!imageUrl) return;
-    const filename = imageUrl.split('/uploads/properties/')[1];
-    if (!filename) return;
-    try {
-      await unlink(join(PROPERTY_IMAGES_DIR, filename));
-    } catch {
-      // File already missing; nothing to clean up
-    }
-  }
-
   async setPropertyImage(
     pgId: string,
     propertyId: string,
@@ -177,14 +163,17 @@ export class PropertiesService {
     if (!property) {
       throw new NotFoundException('Property not found');
     }
-    const appUrl =
-      this.configService.get<string>('app.url') || 'http://localhost:3002';
-    const imageUrl = `${appUrl}/uploads/properties/${file.filename}`;
+    const imageUrl = await this.storage.putPublicImage(
+      'properties',
+      file.buffer,
+    );
     const updated = await this.prisma.property.update({
       where: { id: propertyId },
       data: { imageUrl },
     });
-    await this.deleteImageFile(property.imageUrl);
+    if (property.imageUrl) {
+      await this.storage.deletePublicImage(property.imageUrl);
+    }
     await createAuditTrail(this.prisma, {
       userId,
       action: AuditAction.UPDATE,
@@ -207,7 +196,9 @@ export class PropertiesService {
       where: { id: propertyId },
       data: { imageUrl: null },
     });
-    await this.deleteImageFile(property.imageUrl);
+    if (property.imageUrl) {
+      await this.storage.deletePublicImage(property.imageUrl);
+    }
     await createAuditTrail(this.prisma, {
       userId,
       action: AuditAction.UPDATE,

@@ -1,27 +1,13 @@
 import { BadRequestException } from '@nestjs/common';
-import { diskStorage } from 'multer';
-import { extname, join } from 'path';
-import { randomUUID } from 'crypto';
+import { memoryStorage } from 'multer';
 import type { Request } from 'express';
-
-export const PROPERTY_IMAGES_DIR = join(process.cwd(), 'uploads', 'properties');
 
 const ALLOWED_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 
 export const propertyImageMulterOptions = {
-  storage: diskStorage({
-    destination: PROPERTY_IMAGES_DIR,
-    filename: (
-      _req: Request,
-      file: Express.Multer.File,
-      callback: (error: Error | null, filename: string) => void,
-    ) => {
-      callback(
-        null,
-        `${randomUUID()}${extname(file.originalname).toLowerCase()}`,
-      );
-    },
-  }),
+  // Held in memory and handed to StorageService. Writing to disk here would
+  // create a directory at start-up, which fails on a read-only file system.
+  storage: memoryStorage(),
   fileFilter: (
     _req: Request,
     file: Express.Multer.File,
@@ -37,6 +23,8 @@ export const propertyImageMulterOptions = {
     callback(null, true);
   },
   limits: {
-    fileSize: 5 * 1024 * 1024,
+    // Vercel rejects request bodies over 4.5 MB before they reach the app.
+    fileSize: 4 * 1024 * 1024,
+    files: 1,
   },
 };

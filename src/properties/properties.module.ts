@@ -5,6 +5,7 @@ import { UnitSlotsService } from './unit-slots.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { AccessControlModule } from '../access-control/access-control.module';
 import { BillingModule } from '../billing/billing.module';
+import { StorageModule } from '../storage/storage.module';
 
 /**
  * BillingModule is imported for syncUnitStatus: unit status is derived from
@@ -12,7 +13,7 @@ import { BillingModule } from '../billing/billing.module';
  * a caller set it by hand.
  */
 @Module({
-  imports: [AccessControlModule, BillingModule],
+  imports: [AccessControlModule, BillingModule, StorageModule],
   controllers: [PropertiesController],
   providers: [PropertiesService, UnitSlotsService, PrismaService],
   exports: [PropertiesService, UnitSlotsService],
