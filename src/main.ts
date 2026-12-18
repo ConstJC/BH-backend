@@ -91,9 +91,9 @@ async function bootstrap() {
 
   // Swagger configuration
   const config = new DocumentBuilder()
-    .setTitle('NestJS Auth API')
+    .setTitle('BHouse API')
     .setDescription(
-      'A comprehensive authentication and authorization API with JWT, RBAC, and email verification',
+      'BHouse property management API: authentication, property groups, tenants, leases, billing and utilities',
     )
     .setVersion('1.0')
     .addBearerAuth(
