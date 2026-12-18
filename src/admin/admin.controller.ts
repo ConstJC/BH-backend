@@ -21,6 +21,7 @@ import { GetUser } from '../common/decorators/get-user.decorator';
 import { AdminService } from './admin.service';
 import { AdminUpdateUserDto } from './dto/admin-update-user.dto';
 import { AdminUpdatePropertyGroupDto } from './dto/admin-update-property-group.dto';
+import { AssignSubscriptionDto } from './dto/assign-subscription.dto';
 import { CreateAdminUserDto } from './dto/create-admin-user.dto';
 import { CreateAdminPropertyGroupDto } from './dto/create-admin-property-group.dto';
 import { CreateSubscriptionPlanDto } from './dto/create-subscription-plan.dto';
@@ -153,6 +154,14 @@ export class AdminController {
       sort,
       order,
     });
+  }
+
+  @Post('subscriptions')
+  async assignSubscription(
+    @GetUser('id') currentUserId: string,
+    @Body() dto: AssignSubscriptionDto,
+  ) {
+    return this.adminService.assignSubscription(currentUserId, dto);
   }
 
   @Post('subscription-plans')

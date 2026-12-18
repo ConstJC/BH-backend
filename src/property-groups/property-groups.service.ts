@@ -11,6 +11,7 @@ import { createAuditTrail } from '../common/helpers/audit.helper';
 import { CreatePropertyGroupDto } from './dto/create-property-group.dto';
 import { UpdatePropertyGroupDto } from './dto/update-property-group.dto';
 import { InviteMemberDto } from './dto/invite-member.dto';
+import { RequestPlanDto } from './dto/request-plan.dto';
 import { UpdateMemberRoleDto } from './dto/update-member-role.dto';
 import { MailService } from '../mail/mail.service';
 import { AUTH_CONSTANTS } from '../auth/constants/auth.constants';
@@ -490,7 +491,11 @@ export class PropertyGroupsService {
 
   async getSubscription(propertyGroupId: string) {
     const sub = await this.prisma.subscription.findFirst({
-      where: { propertyGroupId, status: 'ACTIVE', deletedAt: null },
+      where: {
+        propertyGroupId,
+        status: { in: ['ACTIVE', 'TRIALING'] },
+        deletedAt: null,
+      },
       include: { subscriptionPlan: true },
     });
     if (!sub) {
@@ -533,6 +538,175 @@ export class PropertyGroupsService {
         },
       },
       usage: { properties, units, tenants },
+    };
+  }
+
+  /**
+   * What the landlord's Subscription page needs: where the group stands, and
+   * the plans it can move to.
+   *
+   * The state is worked out from the dates as well as the status, because
+   * nothing in the app flips a subscription to EXPIRED when its period ends.
+   *   NONE          no subscription at all
+   *   ACTIVE        in good standing
+   *   EXPIRING_SOON the period ends within 3 days
+   *   EXPIRED       cancelled, expired, or the period has ended
+   *   PAST_DUE      payment problem (past due, grace or suspended)
+   */
+  async getSubscriptionOverview(propertyGroupId: string) {
+    const subs = await this.prisma.subscription.findMany({
+      where: { propertyGroupId, deletedAt: null },
+      orderBy: { createdAt: 'desc' },
+      include: { subscriptionPlan: true },
+    });
+    const sub =
+      subs.find((s) => !['CANCELED', 'EXPIRED'].includes(s.status)) ?? subs[0];
+
+    const now = Date.now();
+    const DAY = 24 * 60 * 60 * 1000;
+    let state: 'NONE' | 'ACTIVE' | 'EXPIRING_SOON' | 'EXPIRED' | 'PAST_DUE' =
+      'NONE';
+    let daysRemaining: number | null = null;
+    if (sub) {
+      const end = sub.currentPeriodEnd.getTime();
+      daysRemaining = Math.ceil((end - now) / DAY);
+      if (sub.status === 'CANCELED' || sub.status === 'EXPIRED' || end <= now) {
+        state = 'EXPIRED';
+      } else if (['PAST_DUE', 'GRACE', 'SUSPENDED'].includes(sub.status)) {
+        state = 'PAST_DUE';
+      } else if (daysRemaining <= 3) {
+        state = 'EXPIRING_SOON';
+      } else {
+        state = 'ACTIVE';
+      }
+    }
+
+    const plans = await this.prisma.subscriptionPlan.findMany({
+      where: { deletedAt: null, isActive: true },
+      orderBy: [{ sortOrder: 'asc' }, { priceAmount: 'asc' }],
+      include: {
+        planMenus: {
+          where: { isEnabled: true, deletedAt: null },
+          include: { menu: { select: { label: true, sortOrder: true } } },
+        },
+      },
+    });
+
+    return {
+      state,
+      daysRemaining,
+      current: sub
+        ? {
+            status: sub.status,
+            planId: sub.subscriptionPlanId,
+            planName: sub.subscriptionPlan.planName,
+            currentPeriodEnd: sub.currentPeriodEnd.toISOString(),
+            cancelAtPeriodEnd: sub.cancelAtPeriodEnd,
+          }
+        : null,
+      plans: plans.map((p) => ({
+        id: p.id,
+        name: p.planName,
+        tagline: p.tagline,
+        highlightLabel: p.highlightLabel,
+        priceAmount: Number(p.priceAmount),
+        compareAtAmount: p.compareAtAmount ? Number(p.compareAtAmount) : null,
+        currencyCode: p.currencyCode,
+        billingInterval: p.billingInterval as string,
+        trialDays: p.trialDays,
+        propertyLimit: p.propertyLimit,
+        unitLimit: p.unitLimit,
+        tenantLimit: p.tenantLimit,
+        features: p.planMenus
+          .map((pm) => pm.menu)
+          .sort((a, b) => a.sortOrder - b.sortOrder)
+          .map((m) => m.label),
+      })),
+    };
+  }
+
+  /**
+   * There is no payment gateway, so a landlord cannot switch plans alone.
+   * This emails the platform admins, who apply the plan from Admin ›
+   * Subscriptions. One request per group per hour, so it cannot be used to
+   * flood their inbox.
+   */
+  async requestPlan(
+    propertyGroupId: string,
+    userId: string,
+    dto: RequestPlanDto,
+  ) {
+    const plan = await this.prisma.subscriptionPlan.findFirst({
+      where: { id: dto.subscriptionPlanId, deletedAt: null, isActive: true },
+      select: { id: true, planName: true },
+    });
+    if (!plan) throw new NotFoundException('Subscription plan not found');
+
+    const recent = await this.prisma.auditTrail.findFirst({
+      where: {
+        propertyGroupId,
+        tableName: 'plan_requests',
+        createdAt: { gte: new Date(Date.now() - 60 * 60 * 1000) },
+      },
+      select: { id: true },
+    });
+    if (recent) {
+      throw new BadRequestException(
+        'A plan request was already sent in the last hour. The admins have it.',
+      );
+    }
+
+    const [group, requester, admins] = await Promise.all([
+      this.prisma.propertyGroup.findFirst({
+        where: { id: propertyGroupId },
+        select: { groupName: true },
+      }),
+      this.prisma.user.findUnique({
+        where: { id: userId },
+        select: { firstName: true, lastName: true, email: true },
+      }),
+      this.prisma.user.findMany({
+        where: { userType: 'SYSTEM_ADMIN', isActive: true, deletedAt: null },
+        select: { email: true },
+      }),
+    ]);
+    if (!group || !requester) throw new NotFoundException('Group not found');
+
+    await this.prisma.auditTrail.create({
+      data: {
+        userId,
+        propertyGroupId,
+        action: AuditAction.INSERT,
+        tableName: 'plan_requests',
+        recordId: propertyGroupId,
+        newValues: { planId: plan.id, planName: plan.planName },
+      },
+    });
+
+    let delivered = 0;
+    for (const admin of admins) {
+      try {
+        await this.mailService.sendPlanRequest({
+          email: admin.email,
+          groupName: group.groupName,
+          requesterName: `${requester.firstName} ${requester.lastName}`,
+          requesterEmail: requester.email,
+          planName: plan.planName,
+          message: dto.message?.trim() || undefined,
+        });
+        delivered += 1;
+      } catch (error) {
+        this.logger.error(
+          `Plan request email to ${admin.email} failed`,
+          error as Error,
+        );
+      }
+    }
+
+    return {
+      requested: true,
+      planName: plan.planName,
+      adminsNotified: delivered,
     };
   }
 

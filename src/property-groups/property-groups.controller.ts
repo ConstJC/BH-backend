@@ -30,6 +30,7 @@ import { PropertyGroupsService } from './property-groups.service';
 import { CreatePropertyGroupDto } from './dto/create-property-group.dto';
 import { UpdatePropertyGroupDto } from './dto/update-property-group.dto';
 import { InviteMemberDto } from './dto/invite-member.dto';
+import { RequestPlanDto } from './dto/request-plan.dto';
 import { UpdateMemberRoleDto } from './dto/update-member-role.dto';
 
 @ApiTags('Property Groups')
@@ -144,6 +145,33 @@ export class PropertyGroupsController {
   @ApiResponse({ status: 403, description: 'Forbidden' })
   async getSubscription(@Param('pgId') pgId: string) {
     return this.propertyGroupsService.getSubscription(pgId);
+  }
+
+  @Get(':pgId/subscription/overview')
+  @ApiOperation({
+    summary:
+      'Subscription state (none, active, expiring soon, expired) and the plans on offer',
+  })
+  @ApiResponse({ status: 200, description: 'State and plans' })
+  async getSubscriptionOverview(@Param('pgId') pgId: string) {
+    return this.propertyGroupsService.getSubscriptionOverview(pgId);
+  }
+
+  @Post(':pgId/subscription/request')
+  @UseGuards(OrgRoleGuard)
+  @OrgRoles('OWNER', 'ADMIN')
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({
+    summary: 'Ask the platform admins to put this group on a plan',
+  })
+  @ApiResponse({ status: 201, description: 'Request sent' })
+  @ApiResponse({ status: 400, description: 'Already requested recently' })
+  async requestPlan(
+    @Param('pgId') pgId: string,
+    @CurrentUser() user: JwtPayload,
+    @Body() dto: RequestPlanDto,
+  ) {
+    return this.propertyGroupsService.requestPlan(pgId, user.sub, dto);
   }
 
   @Get(':pgId/stats/overview')
