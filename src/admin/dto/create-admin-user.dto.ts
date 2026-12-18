@@ -51,12 +51,6 @@ export class CreateAdminUserDto {
   @IsEmail()
   email: string;
 
-  @ApiProperty({ example: 'SecurePassword123!' })
-  @IsString()
-  @MinLength(8)
-  @MaxLength(128)
-  password: string;
-
   @ApiPropertyOptional({ enum: UserRole, example: UserRole.ADMIN })
   @IsOptional()
   @IsEnum(UserRole)

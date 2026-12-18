@@ -449,7 +449,6 @@ export class AdminService {
       firstName: string;
       lastName: string;
       email: string;
-      password: string;
       role?: UserRole;
       userType: UserType;
       isActive?: boolean;
@@ -486,7 +485,12 @@ export class AdminService {
       throw new BadRequestException('Email already exists');
     }
 
-    const passwordHash = await bcrypt.hash(data.password, 12);
+    // No password is chosen here. The account gets a random one nobody knows,
+    // and the person sets their own through the emailed setup link.
+    const passwordHash = await bcrypt.hash(
+      crypto.randomBytes(32).toString('hex'),
+      12,
+    );
 
     const created = await this.prisma.$transaction(async (tx) => {
       const user = await tx.user.create({
@@ -549,6 +553,14 @@ export class AdminService {
       return { user, propertyGroupId };
     });
 
+    // The account exists either way; a failed send is recoverable with "Resend invite".
+    let inviteEmailSent = true;
+    try {
+      await this.issueInvite(created.user.id);
+    } catch {
+      inviteEmailSent = false;
+    }
+
     return {
       id: created.user.id,
       email: created.user.email,
@@ -561,6 +573,7 @@ export class AdminService {
       phone: created.user.phone,
       createdAt: created.user.createdAt.toISOString(),
       lastLoginAt: null,
+      inviteEmailSent,
       _count: { propertyGroups: created.propertyGroupId ? 1 : 0 },
     };
   }

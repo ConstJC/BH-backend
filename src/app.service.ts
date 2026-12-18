@@ -4,7 +4,7 @@ import { Injectable } from '@nestjs/common';
 export class AppService {
   getHello() {
     return {
-      message: 'Welcome to NestJS Auth API!',
+      message: 'Welcome to the BHouse API!',
       version: '1.0.0',
       timestamp: new Date().toISOString(),
     };

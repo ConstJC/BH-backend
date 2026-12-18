@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as nodemailer from 'nodemailer';
 import type SMTPTransport from 'nodemailer/lib/smtp-transport';
+import { renderEmail, type EmailContent } from './email-template';
 
 @Injectable()
 export class MailService {
@@ -46,99 +47,101 @@ export class MailService {
     this.transporter = nodemailer.createTransport(transporterConfig);
   }
 
-  async sendEmailVerification(email: string, token: string, firstName: string) {
-    const appUrl = this.configService.get<string>('app.url');
-    const verificationLink = `${appUrl}/api/auth/verify-email?token=${token}`;
-    console.log('verificationLink', verificationLink);
-
-    const mailOptions = {
-      from: this.configService.get<string>('smtp.from'),
-      to: email,
-      subject: 'Verify Your Email Address',
-      html: `
-        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
-          <h2 style="color: #333;">Welcome ${firstName}!</h2>
-          <p>Thank you for registering with us. Please verify your email address by clicking the link below:</p>
-          <a href="${verificationLink}" style="background-color: #007bff; color: white; padding: 10px 20px; text-decoration: none; border-radius: 5px; display: inline-block;">Verify Email</a>
-          <p>If the button doesn't work, you can copy and paste this link into your browser:</p>
-          <p style="word-break: break-all; color: #666;">${verificationLink}</p>
-          <p>This link will expire in 24 hours.</p>
-          <p>If you didn't create an account, please ignore this email.</p>
-        </div>
-      `,
-    };
-
+  /** Renders the shared layout and sends it. Every email goes through here. */
+  private async deliver(
+    to: string,
+    subject: string,
+    content: EmailContent,
+    label: string,
+  ) {
+    const { html, text } = renderEmail(content);
     try {
-      await this.transporter.sendMail(mailOptions);
-      this.logger.log(`Email verification sent to ${email}`);
+      await this.transporter.sendMail({
+        from: this.fromAddress(),
+        to,
+        subject,
+        html,
+        text,
+      });
+      this.logger.log(`${label} sent to ${to}`);
     } catch (error) {
-      this.logger.error(
-        `Failed to send email verification to ${email}:`,
-        error,
-      );
+      this.logger.error(`Failed to send ${label} to ${to}:`, error);
       throw error;
     }
+  }
+
+  /** Shows "BHouse" as the sender name unless a display name is already set. */
+  private fromAddress() {
+    const from = this.configService.get<string>('smtp.from')?.trim() ?? '';
+    return from && !from.includes('<') ? `"BHouse" <${from}>` : from;
+  }
+
+  private setupLink(token: string) {
+    const frontendUrl =
+      this.configService.get<string>('app.frontendUrl') ||
+      this.configService.get<string>('app.url');
+    return `${frontendUrl}/reset-password?token=${token}`;
+  }
+
+  async sendEmailVerification(email: string, token: string, firstName: string) {
+    const appUrl = this.configService.get<string>('app.url');
+    await this.deliver(
+      email,
+      'Verify your email address',
+      {
+        preheader: 'Confirm your email to finish creating your account.',
+        heading: `Welcome, ${firstName}!`,
+        paragraphs: [
+          'Thanks for signing up. Please confirm your email address to finish creating your account.',
+        ],
+        button: {
+          label: 'Verify my email',
+          url: `${appUrl}/api/auth/verify-email?token=${token}`,
+        },
+        note: "This link expires in 24 hours. If you didn't create an account, you can ignore this email.",
+      },
+      'Email verification',
+    );
   }
 
   async sendPasswordReset(email: string, token: string, firstName: string) {
     const appUrl = this.configService.get<string>('app.url');
-    const resetLink = `${appUrl}/api/auth/reset-password?token=${token}`;
-
-    const mailOptions = {
-      from: this.configService.get<string>('smtp.from'),
-      to: email,
-      subject: 'Reset Your Password',
-      html: `
-        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
-          <h2 style="color: #333;">Password Reset Request</h2>
-          <p>Hello ${firstName},</p>
-          <p>You requested to reset your password. Click the link below to reset it:</p>
-          <a href="${resetLink}" style="background-color: #dc3545; color: white; padding: 10px 20px; text-decoration: none; border-radius: 5px; display: inline-block;">Reset Password</a>
-          <p>If the button doesn't work, you can copy and paste this link into your browser:</p>
-          <p style="word-break: break-all; color: #666;">${resetLink}</p>
-          <p>This link will expire in 1 hour.</p>
-          <p>If you didn't request this password reset, please ignore this email.</p>
-        </div>
-      `,
-    };
-
-    try {
-      await this.transporter.sendMail(mailOptions);
-      this.logger.log(`Password reset email sent to ${email}`);
-    } catch (error) {
-      this.logger.error(
-        `Failed to send password reset email to ${email}:`,
-        error,
-      );
-      throw error;
-    }
+    await this.deliver(
+      email,
+      'Reset your password',
+      {
+        preheader: 'Use this link to choose a new password.',
+        heading: 'Reset your password',
+        paragraphs: [
+          `Hello ${firstName},`,
+          'We received a request to reset your password. Use the button below to choose a new one.',
+        ],
+        button: {
+          label: 'Reset password',
+          url: `${appUrl}/api/auth/reset-password?token=${token}`,
+        },
+        note: "This link expires in 1 hour. If you didn't ask for this, you can ignore this email and your password will stay the same.",
+        tone: 'danger',
+      },
+      'Password reset email',
+    );
   }
 
   async sendPasswordChanged(email: string, firstName: string) {
-    const mailOptions = {
-      from: this.configService.get<string>('smtp.from'),
-      to: email,
-      subject: 'Password Changed Successfully',
-      html: `
-        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
-          <h2 style="color: #333;">Password Changed</h2>
-          <p>Hello ${firstName},</p>
-          <p>Your password has been successfully changed.</p>
-          <p>If you didn't make this change, please contact our support team immediately.</p>
-        </div>
-      `,
-    };
-
-    try {
-      await this.transporter.sendMail(mailOptions);
-      this.logger.log(`Password changed notification sent to ${email}`);
-    } catch (error) {
-      this.logger.error(
-        `Failed to send password changed notification to ${email}:`,
-        error,
-      );
-      throw error;
-    }
+    await this.deliver(
+      email,
+      'Your password was changed',
+      {
+        preheader: 'Your password was just changed.',
+        heading: 'Your password was changed',
+        paragraphs: [
+          `Hello ${firstName},`,
+          'This is a confirmation that the password on your account was just changed.',
+          "If you didn't make this change, please contact support right away.",
+        ],
+      },
+      'Password changed notification',
+    );
   }
 
   async sendTenantAccountCreatedByLandlord(params: {
@@ -148,39 +151,21 @@ export class MailService {
     setupToken: string;
   }) {
     const { email, tenantFirstName, landlordName, setupToken } = params;
-    const frontendUrl =
-      this.configService.get<string>('app.frontendUrl') ||
-      this.configService.get<string>('app.url');
-    const setupLink = `${frontendUrl}/reset-password?token=${setupToken}`;
-
-    const mailOptions = {
-      from: this.configService.get<string>('smtp.from'),
-      to: email,
-      subject: 'Your tenant account was created',
-      html: `
-        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
-          <h2 style="color: #333;">Hello ${tenantFirstName},</h2>
-          <p>Your tenant account has been created by ${landlordName}.</p>
-          <p>A temporary password was generated for your account.</p>
-          <p>You can use the optional link below to set up your account now:</p>
-          <a href="${setupLink}" style="background-color: #0f766e; color: white; padding: 10px 20px; text-decoration: none; border-radius: 5px; display: inline-block;">Set up tenant account</a>
-          <p style="margin-top: 16px;">If the button does not work, copy and paste this link into your browser:</p>
-          <p style="word-break: break-all; color: #666;">${setupLink}</p>
-          <p>This setup link will expire in 24 hours.</p>
-        </div>
-      `,
-    };
-
-    try {
-      await this.transporter.sendMail(mailOptions);
-      this.logger.log(`Tenant setup email sent to ${email}`);
-    } catch (error) {
-      this.logger.error(
-        `Failed to send tenant setup email to ${email}:`,
-        error,
-      );
-      throw error;
-    }
+    await this.deliver(
+      email,
+      'Your tenant account is ready',
+      {
+        preheader: `${landlordName} created an account for you.`,
+        heading: 'Your tenant account is ready',
+        paragraphs: [
+          `Hello ${tenantFirstName},`,
+          `${landlordName} created a tenant account for you. Set your own password to finish setting it up.`,
+        ],
+        button: { label: 'Set up my account', url: this.setupLink(setupToken) },
+        note: 'This link expires in 24 hours. If it has expired, use "Forgot password" on the sign-in page.',
+      },
+      'Tenant setup email',
+    );
   }
 
   async sendPropertyGroupMemberInvite(params: {
@@ -199,39 +184,25 @@ export class MailService {
       roleCode,
       setupToken,
     } = params;
-
-    const frontendUrl =
-      this.configService.get<string>('app.frontendUrl') ||
-      this.configService.get<string>('app.url');
-    const setupLink = `${frontendUrl}/reset-password?token=${setupToken}`;
-
-    const mailOptions = {
-      from: this.configService.get<string>('smtp.from'),
-      to: email,
-      subject: `You're invited to join ${propertyGroupName}`,
-      html: `
-        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
-          <h2 style="color: #333;">Hello ${invitedFirstName},</h2>
-          <p>${invitedByName} invited you to join <strong>${propertyGroupName}</strong> as <strong>${roleCode}</strong>.</p>
-          <p>Your account has been created. Set your password using the link below:</p>
-          <a href="${setupLink}" style="background-color: #1d4ed8; color: white; padding: 10px 20px; text-decoration: none; border-radius: 5px; display: inline-block;">Set account password</a>
-          <p style="margin-top: 16px;">If the button does not work, copy and paste this link into your browser:</p>
-          <p style="word-break: break-all; color: #666;">${setupLink}</p>
-          <p>This setup link will expire in 24 hours.</p>
-        </div>
-      `,
-    };
-
-    try {
-      await this.transporter.sendMail(mailOptions);
-      this.logger.log(`Property-group invite email sent to ${email}`);
-    } catch (error) {
-      this.logger.error(
-        `Failed to send property-group invite email to ${email}:`,
-        error,
-      );
-      throw error;
-    }
+    await this.deliver(
+      email,
+      `You're invited to join ${propertyGroupName}`,
+      {
+        preheader: `${invitedByName} invited you to join ${propertyGroupName}.`,
+        heading: `Join ${propertyGroupName}`,
+        paragraphs: [
+          `Hello ${invitedFirstName},`,
+          `${invitedByName} invited you to join their team. Your account is ready. Set your password to get started.`,
+        ],
+        details: [
+          { label: 'Property group', value: propertyGroupName },
+          { label: 'Your role', value: roleCode },
+        ],
+        button: { label: 'Set my password', url: this.setupLink(setupToken) },
+        note: 'This link expires in 24 hours. If it has expired, use "Forgot password" on the sign-in page.',
+      },
+      'Property-group invite email',
+    );
   }
 
   async sendPropertyGroupOwnerInvite(params: {
@@ -241,34 +212,27 @@ export class MailService {
     setupToken: string;
   }) {
     const { email, ownerFirstName, propertyGroupName, setupToken } = params;
-    const frontendUrl =
-      this.configService.get<string>('app.frontendUrl') ||
-      this.configService.get<string>('app.url');
-    const setupLink = `${frontendUrl}/reset-password?token=${setupToken}`;
-
-    try {
-      await this.transporter.sendMail({
-        from: this.configService.get<string>('smtp.from'),
-        to: email,
-        subject: propertyGroupName
-          ? `Complete your account for ${propertyGroupName}`
-          : 'Complete your RentHub account',
-        html: `
-        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
-          <h2 style="color: #333;">Welcome ${ownerFirstName}!</h2>
-          <p>An account has been created for you on RentHub${propertyGroupName ? ` for <strong>${propertyGroupName}</strong>` : ''}.</p>
-          <p>Complete your account by setting a password:</p>
-          <a href="${setupLink}" style="background-color: #0f766e; color: white; padding: 10px 20px; text-decoration: none; border-radius: 5px; display: inline-block;">Set your password</a>
-          <p style="margin-top: 16px;">If the button does not work, copy and paste this link into your browser:</p>
-          <p style="word-break: break-all; color: #666;">${setupLink}</p>
-          <p>This link will expire in 3 days. If it expires, use "Forgot password" on the sign-in page.</p>
-        </div>
-      `,
-      });
-      this.logger.log(`Property-group owner invite sent to ${email}`);
-    } catch (error) {
-      this.logger.error(`Failed to send owner invite to ${email}:`, error);
-      throw error;
-    }
+    await this.deliver(
+      email,
+      propertyGroupName
+        ? `Complete your account for ${propertyGroupName}`
+        : 'Complete your BHouse account',
+      {
+        preheader: 'Your account is ready. Set a password to finish setup.',
+        heading: `Welcome, ${ownerFirstName}!`,
+        paragraphs: [
+          'An account has been created for you on BHouse. Set your password to complete it.',
+        ],
+        details: propertyGroupName
+          ? [{ label: 'Property group', value: propertyGroupName }]
+          : undefined,
+        button: {
+          label: 'Complete my account',
+          url: this.setupLink(setupToken),
+        },
+        note: 'This link expires in 3 days. If it has expired, use "Forgot password" on the sign-in page.',
+      },
+      'Account setup invite',
+    );
   }
 }
