@@ -51,6 +51,27 @@ export class CreateAdminUserDto {
   @IsEmail()
   email: string;
 
+  @ApiPropertyOptional({
+    example: true,
+    default: true,
+    description:
+      'true: email the user a link to set their own password and complete the account. ' +
+      'false: create the account directly with the password below and send no email.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  sendInvite?: boolean = true;
+
+  @ApiPropertyOptional({
+    example: 'SecurePassword123!',
+    description: 'Required when sendInvite is false. Ignored otherwise.',
+  })
+  @ValidateIf((dto: CreateAdminUserDto) => dto.sendInvite === false)
+  @IsString()
+  @MinLength(8)
+  @MaxLength(128)
+  password?: string;
+
   @ApiPropertyOptional({ enum: UserRole, example: UserRole.ADMIN })
   @IsOptional()
   @IsEnum(UserRole)

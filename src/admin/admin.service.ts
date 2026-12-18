@@ -449,6 +449,9 @@ export class AdminService {
       firstName: string;
       lastName: string;
       email: string;
+      /** true (default): email a setup link. false: create with `password`, no email. */
+      sendInvite?: boolean;
+      password?: string;
       role?: UserRole;
       userType: UserType;
       isActive?: boolean;
@@ -485,10 +488,16 @@ export class AdminService {
       throw new BadRequestException('Email already exists');
     }
 
-    // No password is chosen here. The account gets a random one nobody knows,
-    // and the person sets their own through the emailed setup link.
+    const sendInvite = data.sendInvite !== false;
+    if (!sendInvite && !data.password) {
+      throw new BadRequestException(
+        'A password is required when no setup email is sent',
+      );
+    }
+    // Invite: the account gets a random password nobody knows, and the person
+    // sets their own through the emailed link. Direct: the admin's password.
     const passwordHash = await bcrypt.hash(
-      crypto.randomBytes(32).toString('hex'),
+      sendInvite ? crypto.randomBytes(32).toString('hex') : data.password!,
       12,
     );
 
@@ -554,11 +563,14 @@ export class AdminService {
     });
 
     // The account exists either way; a failed send is recoverable with "Resend invite".
-    let inviteEmailSent = true;
-    try {
-      await this.issueInvite(created.user.id);
-    } catch {
-      inviteEmailSent = false;
+    let inviteEmailSent = false;
+    if (sendInvite) {
+      try {
+        await this.issueInvite(created.user.id);
+        inviteEmailSent = true;
+      } catch {
+        inviteEmailSent = false;
+      }
     }
 
     return {
@@ -574,6 +586,7 @@ export class AdminService {
       createdAt: created.user.createdAt.toISOString(),
       lastLoginAt: null,
       inviteEmailSent,
+      inviteRequested: sendInvite,
       _count: { propertyGroups: created.propertyGroupId ? 1 : 0 },
     };
   }
