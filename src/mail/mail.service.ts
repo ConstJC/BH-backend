@@ -235,4 +235,47 @@ export class MailService {
       'Account setup invite',
     );
   }
+
+  async sendPlanRequest(params: {
+    email: string;
+    groupName: string;
+    requesterName: string;
+    requesterEmail: string;
+    planName: string;
+    message?: string;
+  }) {
+    const {
+      email,
+      groupName,
+      requesterName,
+      requesterEmail,
+      planName,
+      message,
+    } = params;
+    const frontendUrl =
+      this.configService.get<string>('app.frontendUrl') ||
+      this.configService.get<string>('app.url');
+    await this.deliver(
+      email,
+      `Plan request: ${groupName} wants ${planName}`,
+      {
+        preheader: `${requesterName} asked for the ${planName} plan.`,
+        heading: 'A landlord asked for a plan',
+        paragraphs: [
+          `${requesterName} (${requesterEmail}) asked to put ${groupName} on the ${planName} plan.`,
+          ...(message ? [`Their message: ${message}`] : []),
+          'Open Admin > Subscriptions and use "Add subscription" to apply it.',
+        ],
+        details: [
+          { label: 'Property group', value: groupName },
+          { label: 'Requested plan', value: planName },
+        ],
+        button: {
+          label: 'Open subscriptions',
+          url: `${frontendUrl}/dashboard/subscriptions`,
+        },
+      },
+      'Plan request email',
+    );
+  }
 }

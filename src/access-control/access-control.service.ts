@@ -30,7 +30,8 @@ export class AccessControlService {
     const subscription = await this.prisma.subscription.findFirst({
       where: {
         propertyGroupId,
-        status: 'ACTIVE',
+        // A trial is a working subscription, so it gets the plan's access.
+        status: { in: ['ACTIVE', 'TRIALING'] },
         deletedAt: null,
       },
       select: {

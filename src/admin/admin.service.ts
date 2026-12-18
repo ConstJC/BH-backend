@@ -39,6 +39,22 @@ function slugify(name: string) {
     .replace(/^-+|-+$/g, '');
 }
 
+/**
+ * A SYSTEM_ADMIN must have role ADMIN and everyone else role USER. Any other
+ * pairing produces an account that signs in but is refused by every screen.
+ */
+function assertRoleMatchesUserType(role: UserRole, userType: UserType) {
+  const expected =
+    userType === UserType.SYSTEM_ADMIN ? UserRole.ADMIN : UserRole.USER;
+  if (role !== expected) {
+    throw new BadRequestException(
+      userType === UserType.SYSTEM_ADMIN
+        ? 'A system admin must have the ADMIN role'
+        : 'Landlords and tenants must have the USER role',
+    );
+  }
+}
+
 function normalizeEmail(email: string) {
   return email.trim().toLowerCase();
 }
@@ -467,6 +483,13 @@ export class AdminService {
     const firstName = data.firstName.trim();
     const lastName = data.lastName.trim();
     const phone = data.phone?.trim() || null;
+    assertRoleMatchesUserType(
+      data.role ??
+        (data.userType === UserType.SYSTEM_ADMIN
+          ? UserRole.ADMIN
+          : UserRole.USER),
+      data.userType,
+    );
     const shouldCreatePropertyGroup = data.userType === UserType.LANDLORD;
 
     if (shouldCreatePropertyGroup && !data.propertyGroup?.groupName?.trim()) {
@@ -619,6 +642,13 @@ export class AdminService {
         (data.userType && data.userType !== user.userType))
     ) {
       throw new BadRequestException('Cannot change your own role or user type');
+    }
+
+    if (data.role || data.userType) {
+      assertRoleMatchesUserType(
+        data.role ?? user.role,
+        data.userType ?? user.userType,
+      );
     }
 
     const newEmail = data.email ? normalizeEmail(data.email) : undefined;
@@ -1953,6 +1983,157 @@ export class AdminService {
 
     const access = await this.listPlanEntitlements(id);
     return this.mapPlanWithAccess(updated, access);
+  }
+
+  /**
+   * Puts a property group on a plan. A group can have only one live
+   * subscription, so this changes it when there is one and creates it when
+   * there is not.
+   */
+  async assignSubscription(
+    currentUserId: string,
+    data: {
+      propertyGroupId: string;
+      subscriptionPlanId: string;
+      status?: 'ACTIVE' | 'TRIALING';
+      periodEnd?: string;
+    },
+  ) {
+    const status = data.status ?? 'ACTIVE';
+
+    const group = await this.prisma.propertyGroup.findFirst({
+      where: { id: data.propertyGroupId, deletedAt: null },
+      select: { id: true, groupName: true },
+    });
+    if (!group) throw new NotFoundException('Property group not found');
+
+    const plan = await this.prisma.subscriptionPlan.findFirst({
+      where: { id: data.subscriptionPlanId, deletedAt: null, isActive: true },
+      select: { id: true, planName: true, billingInterval: true },
+    });
+    if (!plan) throw new NotFoundException('Subscription plan not found');
+
+    let periodEnd: Date | undefined;
+    if (data.periodEnd) {
+      periodEnd = new Date(data.periodEnd);
+      if (Number.isNaN(periodEnd.getTime()) || periodEnd <= new Date()) {
+        throw new BadRequestException('The end date must be in the future');
+      }
+    }
+
+    const result = await this.prisma.$transaction(async (tx) => {
+      const live = await tx.subscription.findFirst({
+        where: {
+          propertyGroupId: group.id,
+          deletedAt: null,
+          status: { notIn: ['CANCELED', 'EXPIRED'] },
+        },
+        select: {
+          id: true,
+          status: true,
+          subscriptionPlanId: true,
+          currentPeriodEnd: true,
+        },
+      });
+
+      if (live) {
+        const updated = await tx.subscription.update({
+          where: { id: live.id },
+          data: {
+            subscriptionPlanId: plan.id,
+            status,
+            cancelAtPeriodEnd: false,
+            gracePeriodEndsAt: null,
+            ...(periodEnd ? { currentPeriodEnd: periodEnd } : {}),
+            ...(status === 'TRIALING' && periodEnd
+              ? { trialEndsAt: periodEnd }
+              : {}),
+            version: { increment: 1 },
+          },
+          select: { id: true },
+        });
+        if (live.subscriptionPlanId !== plan.id) {
+          await tx.subscriptionEvent.create({
+            data: {
+              subscriptionId: live.id,
+              eventType: 'PLAN_CHANGED',
+              fromPlanId: live.subscriptionPlanId,
+              toPlanId: plan.id,
+              actorUserId: currentUserId,
+              metadata: { source: 'admin' },
+            },
+          });
+        }
+        await createAuditTrail(tx, {
+          userId: currentUserId,
+          action: AuditAction.UPDATE,
+          tableName: 'subscriptions',
+          recordId: live.id,
+          oldValues: {
+            planId: live.subscriptionPlanId,
+            status: live.status,
+            currentPeriodEnd: live.currentPeriodEnd.toISOString(),
+          },
+          newValues: {
+            planId: plan.id,
+            status,
+            ...(periodEnd ? { currentPeriodEnd: periodEnd.toISOString() } : {}),
+          },
+        });
+        return { id: updated.id, mode: 'updated' as const };
+      }
+
+      const now = new Date();
+      const end = periodEnd ?? new Date(now);
+      if (!periodEnd) {
+        // Monthly plans run a month, annual plans a year.
+        end.setMonth(
+          end.getMonth() + (plan.billingInterval === 'ANNUAL' ? 12 : 1),
+        );
+      }
+
+      const created = await tx.subscription.create({
+        data: {
+          propertyGroupId: group.id,
+          subscriptionPlanId: plan.id,
+          status,
+          provisioningMode: 'ADMIN_ASSIGNED',
+          currentPeriodStart: now,
+          currentPeriodEnd: end,
+          ...(status === 'TRIALING' ? { trialEndsAt: end } : {}),
+        },
+        select: { id: true },
+      });
+      await tx.subscriptionEvent.create({
+        data: {
+          subscriptionId: created.id,
+          eventType: 'CREATED',
+          toPlanId: plan.id,
+          actorUserId: currentUserId,
+          metadata: { source: 'admin' },
+        },
+      });
+      await createAuditTrail(tx, {
+        userId: currentUserId,
+        action: AuditAction.INSERT,
+        tableName: 'subscriptions',
+        recordId: created.id,
+        newValues: {
+          propertyGroupId: group.id,
+          planId: plan.id,
+          status,
+          currentPeriodEnd: end.toISOString(),
+        },
+      });
+      return { id: created.id, mode: 'created' as const };
+    });
+
+    return {
+      id: result.id,
+      mode: result.mode,
+      propertyGroupName: group.groupName,
+      planName: plan.planName,
+    };
   }
 
   async updateSubscriptionPlanStatus(
