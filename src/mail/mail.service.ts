@@ -54,7 +54,7 @@ export class MailService {
     content: EmailContent,
     label: string,
   ) {
-    const { html, text } = renderEmail(content);
+    const { html, text } = renderEmail({ ...content, logoUrl: this.logoUrl() });
     try {
       await this.transporter.sendMail({
         from: this.fromAddress(),
@@ -74,6 +74,18 @@ export class MailService {
   private fromAddress() {
     const from = this.configService.get<string>('smtp.from')?.trim() ?? '';
     return from && !from.includes('<') ? `"BHouse" <${from}>` : from;
+  }
+
+  /** Public URL of the logo served by the frontend, or undefined if unknown. */
+  private logoUrl() {
+    const base = (
+      this.configService.get<string>('app.frontendUrl') ||
+      this.configService.get<string>('app.url') ||
+      ''
+    ).replace(/\/$/, '');
+    return /^https?:\/\//.test(base)
+      ? `${base}/brand/logo-mark.png`
+      : undefined;
   }
 
   private setupLink(token: string) {
