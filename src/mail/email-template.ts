@@ -16,6 +16,11 @@ export interface EmailContent {
   details?: Array<{ label: string; value: string }>;
   /** Tone of the button and accent. */
   tone?: 'brand' | 'danger';
+  /**
+   * Absolute URL of the BHouse logo. Mail apps cannot load relative paths, so
+   * without this the header falls back to the text name only.
+   */
+  logoUrl?: string;
 }
 
 const BRAND = 'BHouse';
@@ -48,6 +53,10 @@ export function renderEmail(content: EmailContent): {
 } {
   const accent = content.tone === 'danger' ? COLORS.danger : COLORS.brand;
   const year = new Date().getFullYear();
+
+  const logo = content.logoUrl
+    ? `<img src="${escapeHtml(content.logoUrl)}" alt="${BRAND}" height="40" style="display:block;height:40px;width:auto;border:0;">`
+    : BRAND;
 
   const paragraphs = content.paragraphs
     .map((p) => {
@@ -96,7 +105,7 @@ export function renderEmail(content: EmailContent): {
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:${COLORS.page};">
   <tr><td align="center" style="padding:32px 16px;">
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;">
-      <tr><td style="padding:0 4px 16px;font-family:${FONT};font-size:20px;font-weight:700;color:${COLORS.brandDark};">&#127968; ${BRAND}</td></tr>
+      <tr><td style="padding:0 4px 16px;font-family:${FONT};font-size:20px;font-weight:700;color:${COLORS.brandDark};">${logo}</td></tr>
       <tr><td style="background:${COLORS.card};border:1px solid ${COLORS.border};border-top:4px solid ${accent};border-radius:12px;padding:32px 28px;font-family:${FONT};">
         <h1 style="margin:0 0 20px;font-size:24px;line-height:32px;font-weight:700;color:${COLORS.text};">${escapeHtml(content.heading)}</h1>
         ${paragraphs}
