@@ -4,7 +4,7 @@ import { ScheduleModule } from '@nestjs/schedule';
 import { ThrottlerModule } from '@nestjs/throttler';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
-import { PrismaService } from './prisma/prisma.service';
+import { PrismaModule } from './prisma/prisma.module';
 import { OrgScopeMiddleware } from './common/scope/org-scope.middleware';
 import { AuthModule } from './auth/auth.module';
 import { UsersModule } from './users/users.module';
@@ -38,6 +38,7 @@ import configuration from './config/configuration';
         limit: 10,
       },
     ]),
+    PrismaModule,
     AuthModule,
     UsersModule,
     MailModule,
@@ -65,7 +66,7 @@ import configuration from './config/configuration';
     AddonsModule,
   ],
   controllers: [AppController],
-  providers: [AppService, PrismaService],
+  providers: [AppService],
 })
 export class AppModule implements NestModule {
   /**

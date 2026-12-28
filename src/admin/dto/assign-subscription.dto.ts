@@ -1,5 +1,12 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsDateString, IsIn, IsOptional, IsString } from 'class-validator';
+import {
+  IsDateString,
+  IsIn,
+  IsNumber,
+  IsOptional,
+  IsString,
+  Min,
+} from 'class-validator';
 
 export class AssignSubscriptionDto {
   @ApiProperty({ description: 'The property group to subscribe or update' })
@@ -24,4 +31,16 @@ export class AssignSubscriptionDto {
   @IsOptional()
   @IsDateString()
   periodEnd?: string;
+
+  @ApiPropertyOptional({
+    example: 0,
+    description:
+      'The monthly or annual price this organization pays, kept on its ' +
+      'subscription. Leave it out to copy the plan price when the plan changes. ' +
+      'Use 0 for a complimentary preview, or the agreed amount for Enterprise.',
+  })
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  priceAmount?: number;
 }

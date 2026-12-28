@@ -273,6 +273,7 @@ export class BillingRunService {
         periodEnd: true,
         version: true,
         propertyGroupId: true,
+        total: true,
         lease: {
           select: {
             billingCutoffDays: true,
@@ -304,7 +305,10 @@ export class BillingRunService {
         await tx.invoice.update({
           where: { id: draft.id, version: draft.version },
           data: {
-            status: InvoiceStatus.ISSUED,
+            // Rent fully covered by advance rent leaves nothing to pay.
+            status: draft.total.lessThanOrEqualTo(0)
+              ? InvoiceStatus.PAID
+              : InvoiceStatus.ISSUED,
             invoiceNumber,
             issuedAt: new Date(),
             dueDate: draft.periodStart,

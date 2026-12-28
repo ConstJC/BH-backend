@@ -26,6 +26,8 @@ import { RequireMenu } from '../access-control/decorators/require-menu.decorator
 import { RequirePermission } from '../access-control/decorators/require-permission.decorator';
 import { MENU_CODES } from '../access-control/constants/menu-codes';
 import { PERMISSION_CODES } from '../access-control/constants/permission-codes';
+import { OrgRoleGuard } from '../property-groups/guards/org-role.guard';
+import { OrgRoles } from '../property-groups/decorators/org-roles.decorator';
 import { AddonCatalogService } from './addon-catalog.service';
 import { CreateAddonCatalogDto } from './dto/create-addon-catalog.dto';
 import { UpdateAddonCatalogDto } from './dto/update-addon-catalog.dto';
@@ -62,7 +64,10 @@ export class AddonCatalogController {
   }
 
   @Post()
-  @UseGuards(PlanAccessGuard)
+  @UseGuards(PlanAccessGuard, OrgRoleGuard)
+  // The catalog is shared by every property, so changing it is not something
+  // a staff member (who may be limited to some properties) does.
+  @OrgRoles('OWNER', 'ADMIN')
   @RequireMenu(MENU_CODES.LANDLORD_ADDONS)
   @RequirePermission(PERMISSION_CODES.ADDON_MANAGE)
   @ApiOperation({ summary: 'Create a custom add-on for this organization' })
@@ -80,7 +85,10 @@ export class AddonCatalogController {
   }
 
   @Patch(':catalogId')
-  @UseGuards(PlanAccessGuard)
+  @UseGuards(PlanAccessGuard, OrgRoleGuard)
+  // The catalog is shared by every property, so changing it is not something
+  // a staff member (who may be limited to some properties) does.
+  @OrgRoles('OWNER', 'ADMIN')
   @RequireMenu(MENU_CODES.LANDLORD_ADDONS)
   @RequirePermission(PERMISSION_CODES.ADDON_MANAGE)
   @ApiOperation({ summary: 'Update an add-on — org-owned entries only' })

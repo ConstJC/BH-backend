@@ -13,63 +13,72 @@ import type { Prisma, PrismaClient } from '../src/generated/prisma/client'
 // ── Plan catalog ────────────────────────────────────────────────────────────
 // The public pricing page renders from these rows, so an annual tier is its own
 // row with its own price — one source of truth for what a plan costs.
-const planSeedRecords = [
+//
+// Limits count rentable spaces, not tenants: a whole unit is one space and so is
+// each rentable bed slot (a slotted parent unit counts 0). `tenantLimit` is 0
+// (unlimited) on every plan because tenants and leases are not a capacity.
+// Prices are pilot hypotheses — change `priceAmount` here, not the matrices.
+// `accessPolicyVersion` 2 invalidates cached access built from the old matrices.
+// Business is public (no self-serve trial); Enterprise is hidden and priced by
+// agreement.
+export const planSeedRecords = [
     {
         planName: 'Free', slug: 'free', priceAmount: 0,
         billingInterval: 'MONTHLY' as const, trialDays: 0,
-        propertyLimit: 1, unitLimit: 20, unitLimitPerProperty: 20, tenantLimit: 20,
-        isPublic: true, sortOrder: 10,
-        tagline: 'One property, everything you need to start',
+        propertyLimit: 1, unitLimit: 20, unitLimitPerProperty: 20, tenantLimit: 0, memberLimit: 1,
+        isPublic: true, sortOrder: 10, accessPolicyVersion: 2,
+        tagline: 'One property, every essential rental task',
     },
     {
-        planName: 'Basic', slug: 'basic', priceAmount: 499,
-        billingInterval: 'MONTHLY' as const, trialDays: 14,
-        propertyLimit: 3, unitLimit: 150, unitLimitPerProperty: 50, tenantLimit: 120,
-        isPublic: true, sortOrder: 20,
-        tagline: 'For a small portfolio',
+        planName: 'Basic', slug: 'basic', priceAmount: 599,
+        billingInterval: 'MONTHLY' as const, trialDays: 30,
+        propertyLimit: 3, unitLimit: 150, unitLimitPerProperty: 50, tenantLimit: 0, memberLimit: 1,
+        isPublic: true, sortOrder: 20, accessPolicyVersion: 2,
+        tagline: 'Submeter readings for a small portfolio',
     },
     {
-        planName: 'Pro', slug: 'pro', priceAmount: 999,
-        billingInterval: 'MONTHLY' as const, trialDays: 14,
-        propertyLimit: 10, unitLimit: 600, unitLimitPerProperty: 120, tenantLimit: 500,
-        isPublic: true, sortOrder: 30,
-        tagline: 'Utilities, add-ons and e-payment',
+        planName: 'Pro', slug: 'pro', priceAmount: 699,
+        billingInterval: 'MONTHLY' as const, trialDays: 30,
+        propertyLimit: 10, unitLimit: 600, unitLimitPerProperty: 120, tenantLimit: 0, memberLimit: 2,
+        isPublic: true, sortOrder: 30, accessPolicyVersion: 2,
+        tagline: 'Invite staff and limit them to chosen properties',
         highlightLabel: 'Most popular',
     },
     {
-        planName: 'Business', slug: 'business', priceAmount: 1799,
-        billingInterval: 'MONTHLY' as const, trialDays: 14,
-        propertyLimit: 30, unitLimit: 2500, unitLimitPerProperty: 300, tenantLimit: 2000,
-        isPublic: true, sortOrder: 40,
-        tagline: 'Reports, staff roles and settings',
-    },
-    {
-        planName: 'Enterprise', slug: 'enterprise', priceAmount: 2499,
+        planName: 'Business', slug: 'business', priceAmount: 1499,
         billingInterval: 'MONTHLY' as const, trialDays: 0,
-        propertyLimit: 0, unitLimit: 0, unitLimitPerProperty: 0, tenantLimit: 0,
-        isPublic: true, sortOrder: 50,
-        tagline: 'Unlimited everything',
+        propertyLimit: 30, unitLimit: 2500, unitLimitPerProperty: 300, tenantLimit: 0, memberLimit: 6,
+        isPublic: true, sortOrder: 40, accessPolicyVersion: 2,
+        tagline: 'Reports and staff roles',
     },
-    // Annual tiers: two months free, with the monthly equivalent struck through.
     {
-        planName: 'Basic Annual', slug: 'basic-annual', priceAmount: 4990,
-        compareAtAmount: 5988, billingInterval: 'ANNUAL' as const, trialDays: 14,
-        propertyLimit: 3, unitLimit: 150, unitLimitPerProperty: 50, tenantLimit: 120,
-        isPublic: true, sortOrder: 21,
+        planName: 'Enterprise', slug: 'enterprise', priceAmount: 0,
+        billingInterval: 'MONTHLY' as const, trialDays: 0,
+        propertyLimit: 0, unitLimit: 0, unitLimitPerProperty: 0, tenantLimit: 0, memberLimit: 0,
+        isPublic: false, sortOrder: 50, accessPolicyVersion: 2,
+        tagline: 'Unlimited, priced by agreement',
+    },
+    // Annual tiers: two months free (10x monthly), with 12x monthly struck
+    // through. Entitlements match the monthly row exactly.
+    {
+        planName: 'Basic Annual', slug: 'basic-annual', priceAmount: 5990,
+        compareAtAmount: 7188, billingInterval: 'ANNUAL' as const, trialDays: 30,
+        propertyLimit: 3, unitLimit: 150, unitLimitPerProperty: 50, tenantLimit: 0, memberLimit: 1,
+        isPublic: true, sortOrder: 21, accessPolicyVersion: 2,
         tagline: 'Basic, billed yearly — two months free',
     },
     {
-        planName: 'Pro Annual', slug: 'pro-annual', priceAmount: 9990,
-        compareAtAmount: 11988, billingInterval: 'ANNUAL' as const, trialDays: 14,
-        propertyLimit: 10, unitLimit: 600, unitLimitPerProperty: 120, tenantLimit: 500,
-        isPublic: true, sortOrder: 31,
+        planName: 'Pro Annual', slug: 'pro-annual', priceAmount: 6990,
+        compareAtAmount: 8388, billingInterval: 'ANNUAL' as const, trialDays: 30,
+        propertyLimit: 10, unitLimit: 600, unitLimitPerProperty: 120, tenantLimit: 0, memberLimit: 2,
+        isPublic: true, sortOrder: 31, accessPolicyVersion: 2,
         tagline: 'Pro, billed yearly — two months free',
     },
     {
-        planName: 'Business Annual', slug: 'business-annual', priceAmount: 17990,
-        compareAtAmount: 21588, billingInterval: 'ANNUAL' as const, trialDays: 14,
-        propertyLimit: 30, unitLimit: 2500, unitLimitPerProperty: 300, tenantLimit: 2000,
-        isPublic: true, sortOrder: 41,
+        planName: 'Business Annual', slug: 'business-annual', priceAmount: 14990,
+        compareAtAmount: 17988, billingInterval: 'ANNUAL' as const, trialDays: 0,
+        propertyLimit: 30, unitLimit: 2500, unitLimitPerProperty: 300, tenantLimit: 0, memberLimit: 6,
+        isPublic: true, sortOrder: 41, accessPolicyVersion: 2,
         tagline: 'Business, billed yearly — two months free',
     },
 ] as const
@@ -77,7 +86,7 @@ const planSeedRecords = [
 // Every menu code must map to a route that exists. v2.1 seeded ten codes for
 // features that were never built; each of these resolves to a real page under
 // app/(landlord)/[pgId]/.
-const menuCatalogSeed = [
+export const menuCatalogSeed = [
     { code: 'LANDLORD_DASHBOARD', label: 'Dashboard', routePattern: '/:pgId/overview', sortOrder: 10 },
     { code: 'LANDLORD_PROPERTIES', label: 'Properties', routePattern: '/:pgId/properties*', sortOrder: 20 },
     { code: 'LANDLORD_TENANTS', label: 'Tenants', routePattern: '/:pgId/tenants*', sortOrder: 30 },
@@ -90,7 +99,7 @@ const menuCatalogSeed = [
     { code: 'LANDLORD_SETTINGS', label: 'Settings', routePattern: '/:pgId/settings*', sortOrder: 100 },
 ] as const
 
-const permissionCatalogSeed = [
+export const permissionCatalogSeed = [
     { moduleCode: 'PROPERTIES', code: 'PROPERTY_VIEW', action: 'VIEW' },
     { moduleCode: 'PROPERTIES', code: 'PROPERTY_CREATE', action: 'CREATE' },
     { moduleCode: 'PROPERTIES', code: 'PROPERTY_UPDATE', action: 'UPDATE' },
@@ -119,7 +128,8 @@ const permissionCatalogSeed = [
     { moduleCode: 'PAYMENTS', code: 'PAYMENT_VIEW', action: 'VIEW' },
     { moduleCode: 'PAYMENTS', code: 'PAYMENT_RECORD_MANUAL', action: 'RECORD_MANUAL' },
     { moduleCode: 'PAYMENTS', code: 'PAYMENT_CONFIRM', action: 'CONFIRM' },
-    { moduleCode: 'PAYMENTS', code: 'PAYMENT_REFUND', action: 'REFUND' },
+    { moduleCode: 'PAYMENTS', code: 'PAYMENT_REFUND_RECORD', action: 'REFUND_RECORD' },
+    { moduleCode: 'PAYMENTS', code: 'PAYMENT_REFUND_PROVIDER', action: 'REFUND_PROVIDER' },
     { moduleCode: 'DEPOSITS', code: 'DEPOSIT_VIEW', action: 'VIEW' },
     { moduleCode: 'DEPOSITS', code: 'DEPOSIT_MANAGE', action: 'MANAGE' },
     { moduleCode: 'ADDONS', code: 'ADDON_VIEW', action: 'VIEW' },
@@ -133,63 +143,72 @@ const permissionCatalogSeed = [
     { moduleCode: 'MEMBERS', code: 'MEMBER_ROLE_UPDATE', action: 'ROLE_UPDATE' },
 ] as const
 
+// Every essential rental operation is on Free; paid tiers add metering, staff
+// and reports. Settings is open to all plans because it is config-only (D-04).
 const freeMenuCodes = [
     'LANDLORD_DASHBOARD',
     'LANDLORD_PROPERTIES',
     'LANDLORD_TENANTS',
     'LANDLORD_LEASES',
+    'LANDLORD_PAYMENTS',
+    'LANDLORD_ADDONS',
+    'LANDLORD_UTILITIES',
     'LANDLORD_SUBSCRIPTION',
+    'LANDLORD_SETTINGS',
 ] as const
 
-const proMenuCodes = [...freeMenuCodes, 'LANDLORD_PAYMENTS', 'LANDLORD_ADDONS', 'LANDLORD_UTILITIES'] as const
-const businessMenuCodes = [...proMenuCodes, 'LANDLORD_REPORTS', 'LANDLORD_SETTINGS'] as const
+const businessMenuCodes = [...freeMenuCodes, 'LANDLORD_REPORTS'] as const
 
+// The *_DELETE codes archive any record with history; they exist on every plan
+// so a landlord is never unable to tidy up.
 const freePermissionCodes = [
-    'PROPERTY_VIEW', 'PROPERTY_CREATE', 'PROPERTY_UPDATE',
-    'UNIT_VIEW', 'UNIT_CREATE', 'UNIT_UPDATE',
+    'PROPERTY_VIEW', 'PROPERTY_CREATE', 'PROPERTY_UPDATE', 'PROPERTY_DELETE',
+    'UNIT_VIEW', 'UNIT_CREATE', 'UNIT_UPDATE', 'UNIT_DELETE',
     'SLOT_VIEW', 'SLOT_MANAGE',
-    'TENANT_VIEW', 'TENANT_CREATE', 'TENANT_UPDATE',
+    'TENANT_VIEW', 'TENANT_CREATE', 'TENANT_UPDATE', 'TENANT_DELETE',
     'LEASE_VIEW', 'LEASE_CREATE', 'LEASE_UPDATE', 'LEASE_COMMIT',
-    'INVOICE_VIEW', 'INVOICE_MANAGE', 'INVOICE_ISSUE',
-    'DEPOSIT_VIEW',
+    'LEASE_TERMINATE', 'LEASE_RENEW', 'LEASE_CLOSE',
+    'INVOICE_VIEW', 'INVOICE_MANAGE', 'INVOICE_ISSUE', 'INVOICE_VOID',
+    'PAYMENT_VIEW', 'PAYMENT_RECORD_MANUAL', 'PAYMENT_CONFIRM', 'PAYMENT_REFUND_RECORD',
+    'DEPOSIT_VIEW', 'DEPOSIT_MANAGE',
+    'ADDON_VIEW', 'ADDON_MANAGE',
 ] as const
 
+// Basic adds submeter readings.
 const basicPermissionCodes = [
     ...freePermissionCodes,
-    'PROPERTY_DELETE', 'UNIT_DELETE', 'TENANT_DELETE',
-    'LEASE_TERMINATE', 'LEASE_RENEW', 'LEASE_CLOSE',
-    'DEPOSIT_MANAGE',
-] as const
-
-const proPermissionCodes = [
-    ...basicPermissionCodes,
-    'INVOICE_VOID',
-    'PAYMENT_VIEW', 'PAYMENT_RECORD_MANUAL', 'PAYMENT_CONFIRM', 'PAYMENT_REFUND',
-    'ADDON_VIEW', 'ADDON_MANAGE',
     'UTILITY_READING_VIEW', 'UTILITY_READING_RECORD',
 ] as const
 
+// Pro adds provider-initiated refunds and staff access.
+const proPermissionCodes = [
+    ...basicPermissionCodes,
+    'PAYMENT_REFUND_PROVIDER',
+    'MEMBER_VIEW', 'MEMBER_INVITE',
+] as const
+
+// Business adds role changes and reports.
 const businessPermissionCodes = [
     ...proPermissionCodes,
+    'MEMBER_ROLE_UPDATE',
     'REPORT_VIEW', 'REPORT_EXPORT',
-    'MEMBER_VIEW', 'MEMBER_INVITE', 'MEMBER_ROLE_UPDATE',
 ] as const
 
 const allMenuCodes: readonly string[] = menuCatalogSeed.map((menu) => menu.code)
 const allPermissionCodes: readonly string[] = permissionCatalogSeed.map((p) => p.code)
 
-const planMenuMatrix: Record<string, readonly string[]> = {
+export const planMenuMatrix: Record<string, readonly string[]> = {
     Free: freeMenuCodes,
     Basic: freeMenuCodes,
     'Basic Annual': freeMenuCodes,
-    Pro: proMenuCodes,
-    'Pro Annual': proMenuCodes,
+    Pro: freeMenuCodes,
+    'Pro Annual': freeMenuCodes,
     Business: businessMenuCodes,
     'Business Annual': businessMenuCodes,
     Enterprise: allMenuCodes,
 }
 
-const planPermissionMatrix: Record<string, readonly string[]> = {
+export const planPermissionMatrix: Record<string, readonly string[]> = {
     Free: freePermissionCodes,
     Basic: basicPermissionCodes,
     'Basic Annual': basicPermissionCodes,
@@ -218,6 +237,57 @@ const adminRoleSeed = [
     { code: 'SUPPORT', name: 'Support', isSystem: false, description: 'Helps landlords and users.', menus: ['ADMIN_DASHBOARD', 'ADMIN_PROPERTY_GROUPS', 'ADMIN_USERS'] },
     { code: 'FINANCE', name: 'Finance', isSystem: false, description: 'Subscriptions, plans and reporting.', menus: ['ADMIN_DASHBOARD', 'ADMIN_SUBSCRIPTIONS', 'ADMIN_SUBSCRIPTION_PLANS', 'ADMIN_REPORTS'] },
 ]
+
+// ── Admin permissions (what a RentHub team member may do) ───────────────────
+// Keep in step with src/admin/access/admin-permission-codes.ts; a spec checks it.
+// Super Admin is not listed in the matrix: it passes every check by rule.
+export const adminPermissionSeed = [
+    { code: 'ADMIN_DASHBOARD_VIEW', label: 'See the dashboard', groupName: 'Dashboard', description: 'Platform totals on the dashboard.' },
+    { code: 'ADMIN_USER_VIEW', label: 'See users', groupName: 'Users', description: 'Open the users list and a person\'s details.' },
+    { code: 'ADMIN_USER_CREATE', label: 'Add users', groupName: 'Users', description: 'Create accounts and resend invites.' },
+    { code: 'ADMIN_USER_EDIT', label: 'Edit users', groupName: 'Users', description: 'Change a person\'s name, phone, email or sign-in status.' },
+    { code: 'ADMIN_USER_ASSIGN_ROLE', label: 'Give team roles', groupName: 'Users', description: 'Choose which team roles a RentHub team member holds.' },
+    { code: 'ADMIN_ORG_VIEW', label: 'See businesses', groupName: 'Businesses', description: 'Open the property groups list and details.' },
+    { code: 'ADMIN_ORG_CREATE', label: 'Add businesses', groupName: 'Businesses', description: 'Create a landlord\'s business.' },
+    { code: 'ADMIN_ORG_EDIT', label: 'Edit businesses', groupName: 'Businesses', description: 'Change a business\'s details.' },
+    { code: 'ADMIN_ORG_SUSPEND', label: 'Suspend or reinstate businesses', groupName: 'Businesses', description: 'Switch a business off or back on.' },
+    { code: 'ADMIN_SUBSCRIPTION_VIEW', label: 'See subscriptions', groupName: 'Subscriptions', description: 'Open the subscriptions list.' },
+    { code: 'ADMIN_SUBSCRIPTION_ASSIGN', label: 'Assign subscriptions', groupName: 'Subscriptions', description: 'Put a business on a plan.' },
+    { code: 'ADMIN_PLAN_VIEW', label: 'See plans', groupName: 'Plans', description: 'Open the subscription plans list.' },
+    { code: 'ADMIN_PLAN_CREATE', label: 'Create plans', groupName: 'Plans', description: 'Add a new subscription plan.' },
+    { code: 'ADMIN_PLAN_EDIT', label: 'Edit plans', groupName: 'Plans', description: 'Change a plan\'s price, limits and features, or switch it on or off.' },
+    { code: 'ADMIN_ADDON_VIEW', label: 'See add-ons', groupName: 'Add-ons', description: 'Open the platform add-on catalog.' },
+    { code: 'ADMIN_ADDON_EDIT', label: 'Edit add-ons', groupName: 'Add-ons', description: 'Create and change platform add-ons.' },
+    { code: 'ADMIN_AUDIT_VIEW', label: 'See the audit trail', groupName: 'Audit', description: 'Read who changed what.' },
+    { code: 'ADMIN_ROLE_VIEW', label: 'See team roles', groupName: 'Team roles', description: 'Open the team roles screen.' },
+    { code: 'ADMIN_ROLE_MANAGE', label: 'Manage team roles', groupName: 'Team roles', description: 'Create roles and choose their menus and permissions.' },
+    { code: 'ADMIN_MENU_VIEW', label: 'See admin menus', groupName: 'Admin menus', description: 'Open the admin menus screen.' },
+    { code: 'ADMIN_MENU_MANAGE', label: 'Manage admin menus', groupName: 'Admin menus', description: 'Create and change admin menu entries.' },
+].map((p, i) => ({ ...p, sortOrder: (i + 1) * 10 }))
+
+export const adminRolePermissionMatrix: Record<string, readonly string[]> = {
+    SUPPORT: ['ADMIN_DASHBOARD_VIEW', 'ADMIN_ORG_VIEW', 'ADMIN_USER_VIEW', 'ADMIN_USER_EDIT'],
+    FINANCE: [
+        'ADMIN_DASHBOARD_VIEW', 'ADMIN_ORG_VIEW',
+        'ADMIN_SUBSCRIPTION_VIEW', 'ADMIN_SUBSCRIPTION_ASSIGN',
+        'ADMIN_PLAN_VIEW', 'ADMIN_PLAN_CREATE', 'ADMIN_PLAN_EDIT',
+        'ADMIN_ADDON_VIEW',
+    ],
+}
+
+/** Makes `userId` a Super Admin, creating the role first if it is missing. */
+export async function grantSuperAdmin(prisma: PrismaClient, userId: string) {
+    const role = await prisma.accessRole.upsert({
+        where: { code: 'SUPER_ADMIN' },
+        update: {},
+        create: { code: 'SUPER_ADMIN', name: 'Super Admin', description: 'Full platform access. Cannot be archived.', isSystem: true, scope: 'SYSTEM_ADMIN' },
+    })
+    await prisma.userAccessRole.upsert({
+        where: { userId_roleId: { userId, roleId: role.id } },
+        update: {},
+        create: { userId, roleId: role.id },
+    })
+}
 
 export async function seedReferenceData(
     prisma: PrismaClient,
@@ -304,6 +374,7 @@ export async function seedReferenceData(
     // ── 2b. Admin roles and menus ─────────────────────────────────────────
     console.log('🧭  Admin roles and menus...')
     const accessMenuByCode = new Map<string, { id: string }>()
+    const roleIdByCode = new Map<string, string>()
     for (const menu of adminMenuSeed) {
         // update omits `scope`/`isVisible` so an admin's edits survive a reseed.
         const record = await prisma.accessMenu.upsert({
@@ -324,8 +395,31 @@ export async function seedReferenceData(
             data: codes.map((c) => ({ roleId: record.id, menuId: accessMenuByCode.get(c)!.id })),
             skipDuplicates: true,
         })
+        roleIdByCode.set(role.code, record.id)
     }
-    console.log(`   ✓ ${adminMenuSeed.length} menus · ${adminRoleSeed.length} roles\n`)
+
+    // Permissions: the catalog is refreshed, but a role's grants are only filled
+    // in when the role has none yet, so edits made on the Team roles screen survive.
+    const permissionIdByCode = new Map<string, string>()
+    for (const permission of adminPermissionSeed) {
+        const record = await prisma.accessPermission.upsert({
+            where: { code: permission.code },
+            update: { label: permission.label, groupName: permission.groupName, description: permission.description, sortOrder: permission.sortOrder },
+            create: permission,
+        })
+        permissionIdByCode.set(permission.code, record.id)
+    }
+    for (const [roleCode, codes] of Object.entries(adminRolePermissionMatrix)) {
+        const roleId = roleIdByCode.get(roleCode)!
+        // Never overwritten, even by db:plans:apply: grants are edited on the Team roles screen.
+        const existing = await prisma.accessRolePermission.count({ where: { roleId } })
+        if (existing > 0) continue
+        await prisma.accessRolePermission.createMany({
+            data: codes.map((c) => ({ roleId, permissionId: permissionIdByCode.get(c)! })),
+            skipDuplicates: true,
+        })
+    }
+    console.log(`   ✓ ${adminMenuSeed.length} menus · ${adminRoleSeed.length} roles · ${adminPermissionSeed.length} permissions\n`)
 
     // ── 3. Platform add-on catalog ────────────────────────────────────────
     console.log('⚡  Platform add-on catalog...')

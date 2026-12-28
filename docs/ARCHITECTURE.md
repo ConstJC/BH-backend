@@ -120,7 +120,7 @@ sequenceDiagram
 | `RolesGuard` | 403 | `UserRole` `ADMIN`/`USER` via `@Roles()` |
 | `UserTypeGuard` | 403 | `UserType` via `@UserTypes()`. No decorator → pass |
 | `OrgScopeGuard` | 404 non-member · 403 pending invite / suspended org · 401 no user | Skips when `@SystemScope` present; sets `request.orgMember` |
-| `PlanAccessGuard` | 403 `PLAN_ACCESS_DENIED` | No-op when `PLAN_ENTITLEMENTS_ENABLED≠true`; always passes `SYSTEM_ADMIN` |
+| `PlanAccessGuard` | 403 `PLAN_ACCESS_DENIED` | No-op when `PLAN_ENTITLEMENTS_ENABLED=false`; always passes `SYSTEM_ADMIN` |
 | `OrgRoleGuard` | 403 | **Exact** role-code match — `OWNER` does not imply `ADMIN`; list every allowed role |
 
 ## 4. Authorization model
@@ -133,8 +133,7 @@ Three independent axes. A request must satisfy the ones its route declares.
 | Platform type | `SYSTEM_ADMIN`, `LANDLORD`, `TENANT` | `User.userType` | `UserTypeGuard` |
 | Org role | `OWNER`, `ADMIN`, `STAFF` | `PropertyGroupMember` → `OrgRole.code` | `OrgRoleGuard` |
 | Plan entitlement | menu + permission codes | `SubscriptionPlan*` join tables | `PlanAccessGuard` (flagged) |
-
-Not enforced anywhere: `AccessRole`/`AccessMenu` (Settings → Roles/Menus) — config-only, D-04.
+| RentHub team role | admin menus + `ADMIN_*` permissions, union over a person's roles | `UserAccessRole`, `AccessRoleMenu`, `AccessRolePermission` | `AdminPermissionGuard` + `@RequirePermission` (D-17) |
 
 ## 5. Org scoping (the central safety mechanism)
 

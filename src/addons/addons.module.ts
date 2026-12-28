@@ -1,5 +1,4 @@
 import { Module } from '@nestjs/common';
-import { PrismaService } from '../prisma/prisma.service';
 import { AccessControlModule } from '../access-control/access-control.module';
 import { AddonCatalogService } from './addon-catalog.service';
 import { AddonCatalogController } from './addon-catalog.controller';
@@ -13,7 +12,7 @@ import { AdminAddonCatalogController } from './admin-addon-catalog.controller';
 @Module({
   imports: [AccessControlModule],
   controllers: [AddonCatalogController, AdminAddonCatalogController],
-  providers: [AddonCatalogService, PrismaService],
+  providers: [AddonCatalogService],
   exports: [AddonCatalogService],
 })
 export class AddonsModule {}

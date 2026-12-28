@@ -17,6 +17,7 @@ import {
   todayInTimezone,
   DEFAULT_TIME_ZONE,
   utcDate,
+  upfrontInvoiceStart,
 } from './billing-period.util';
 
 const d = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
@@ -239,5 +240,47 @@ describe('billing period arithmetic', () => {
       const today = todayInTimezone('Asia/Manila');
       expect(today.toISOString()).toMatch(/T00:00:00\.000Z$/);
     });
+  });
+});
+
+describe('upfrontInvoiceStart', () => {
+  const d = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
+
+  it('keeps the commit date when it is not a billing anchor', () => {
+    expect(upfrontInvoiceStart(d('2026-10-25'), 1).toISOString()).toBe(
+      '2026-10-25T00:00:00.000Z',
+    );
+  });
+
+  it('steps back a day when the commit date is a billing anchor', () => {
+    // Committing on the first of a billing-day-1 cycle would otherwise take the
+    // slot of that month's rent invoice.
+    expect(upfrontInvoiceStart(d('2026-11-01'), 1).toISOString()).toBe(
+      '2026-10-31T00:00:00.000Z',
+    );
+  });
+
+  it('follows a clamped anchor, such as billing day 31 in February', () => {
+    expect(upfrontInvoiceStart(d('2027-02-28'), 31).toISOString()).toBe(
+      '2027-02-27T00:00:00.000Z',
+    );
+  });
+
+  it('never lands on a rent period start for any day of the month', () => {
+    for (const billingDay of [1, 15, 28, 31]) {
+      const starts = new Set(
+        periodsThrough(d('2026-11-01'), billingDay, d('2027-03-31')).map((p) =>
+          p.periodStart.toISOString(),
+        ),
+      );
+      for (let day = 0; day < 120; day++) {
+        const committed = new Date(
+          d('2026-10-20').getTime() + day * 86_400_000,
+        );
+        expect(
+          starts.has(upfrontInvoiceStart(committed, billingDay).toISOString()),
+        ).toBe(false);
+      }
+    }
   });
 });

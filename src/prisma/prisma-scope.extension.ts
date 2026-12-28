@@ -25,6 +25,7 @@ type ScopeKind = 'STRICT' | 'SHARED' | 'ROOT';
 const SCOPE_CONFIG = {
   PropertyGroup: 'ROOT',
   PropertyGroupMember: 'STRICT',
+  PropertyMemberAccess: 'STRICT',
   Subscription: 'STRICT',
   SubscriptionInvoice: 'STRICT',
   Property: 'STRICT',
@@ -38,6 +39,7 @@ const SCOPE_CONFIG = {
   InvoiceLine: 'STRICT',
   Payment: 'STRICT',
   PaymentAllocation: 'STRICT',
+  PaymentRefund: 'STRICT',
   PaymentTransaction: 'STRICT',
   DepositLedger: 'STRICT',
   MoveOutInspection: 'STRICT',

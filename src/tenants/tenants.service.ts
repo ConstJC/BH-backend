@@ -14,6 +14,10 @@ import {
 } from '../generated/prisma/client';
 import { createAuditTrail } from '../common/helpers/audit.helper';
 import { checkSubscriptionLimit } from '../common/helpers/subscription-limit.helper';
+import {
+  propertyWhere,
+  type AllowedProperties,
+} from '../common/helpers/property-access.helper';
 import { CreateTenantDto } from './dto/create-tenant.dto';
 import { UpdateTenantDto } from './dto/update-tenant.dto';
 import { PaginationDto, PaginationMeta } from '../common/dto/pagination.dto';
@@ -190,11 +194,19 @@ export class TenantsService {
    * a prospect, or anyone added ahead of signing — was invisible to their own
    * organization. It also paginated in memory after fetching every row.
    */
-  async findAll(pgId: string, pagination: PaginationDto, status?: string) {
+  async findAll(
+    pgId: string,
+    pagination: PaginationDto,
+    status?: string,
+    allowed: AllowedProperties = null,
+  ) {
     const { page = 1, limit = 20 } = pagination;
     const skip = (page - 1) * limit;
 
-    const where = status ? { status: status as TenantStatus } : {};
+    const where = {
+      ...(status ? { status: status as TenantStatus } : {}),
+      ...propertyWhere.tenant(allowed),
+    };
 
     const [total, tenants] = await Promise.all([
       this.prisma.tenant.count({ where }),
@@ -207,6 +219,9 @@ export class TenantsService {
           // Live leases first, so the caller can show the current unit or bed
           // without a second round trip.
           leases: {
+            // A restricted member sees only the leases on their properties,
+            // even for a tenant who also rents elsewhere in the organization.
+            where: propertyWhere.lease(allowed),
             orderBy: [{ status: 'asc' }, { startDate: 'desc' }],
             select: {
               id: true,
@@ -240,11 +255,19 @@ export class TenantsService {
     return { data, meta };
   }
 
-  async findOne(pgId: string, tenantId: string) {
+  async findOne(
+    pgId: string,
+    tenantId: string,
+    allowed: AllowedProperties = null,
+  ) {
+    await this.assertTenantVisible(tenantId, allowed);
     const tenant = await this.prisma.tenant.findUnique({
       where: { id: tenantId },
       include: {
         leases: {
+          // The totals below are computed from these leases, so narrowing them
+          // narrows the money figures too.
+          where: propertyWhere.lease(allowed),
           orderBy: [{ startDate: 'desc' }],
           include: {
             unit: {
@@ -312,7 +335,9 @@ export class TenantsService {
     tenantId: string,
     userId: string,
     dto: UpdateTenantDto,
+    allowed: AllowedProperties = null,
   ) {
+    await this.assertTenantVisible(tenantId, allowed);
     const tenant = await this.prisma.tenant.findFirst({
       where: {
         id: tenantId,
@@ -342,7 +367,13 @@ export class TenantsService {
     return updated;
   }
 
-  async remove(pgId: string, tenantId: string, userId: string) {
+  async remove(
+    pgId: string,
+    tenantId: string,
+    userId: string,
+    allowed: AllowedProperties = null,
+  ) {
+    await this.assertTenantVisible(tenantId, allowed);
     const tenant = await this.prisma.tenant.findFirst({
       where: {
         id: tenantId,
@@ -373,5 +404,21 @@ export class TenantsService {
       recordId: tenantId,
       oldValues: tenant as unknown as Prisma.InputJsonValue,
     });
+  }
+
+  /**
+   * A tenant is not tied to a property, so a restricted member may act on one
+   * only if the tenant has a lease on an allowed property or has no lease yet.
+   * Reported as not found, so it does not confirm the tenant exists.
+   */
+  private async assertTenantVisible(
+    tenantId: string,
+    allowed: AllowedProperties,
+  ): Promise<void> {
+    if (allowed === null) return;
+    const visible = await this.prisma.tenant.count({
+      where: { id: tenantId, ...propertyWhere.tenant(allowed) },
+    });
+    if (visible === 0) throw new NotFoundException('Tenant not found');
   }
 }

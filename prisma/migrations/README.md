@@ -7,7 +7,7 @@ cannot express in `schema.prisma`:
   syntax for a filtered index
 - 3 **generated columns** (`invoices.balance`,
   `utility_readings.unitsConsumed`, `utility_readings.amountComputed`)
-- 2 **trigger functions** and their triggers
+- 2 **trigger functions** and their triggers (plus 2 more functions and triggers for refund records, added later)
 - 2 **check constraints**
 - 2 **views** (`v_invoice_balances`, `v_utility_readings`)
 

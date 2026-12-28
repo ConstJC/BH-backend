@@ -31,6 +31,8 @@ import type { JwtPayload } from '../auth/types';
 import { OrgScopeGuard } from '../common/guards/org-scope.guard';
 import { OrgRoleGuard } from '../property-groups/guards/org-role.guard';
 import { OrgRoles } from '../property-groups/decorators/org-roles.decorator';
+import { AllowedPropertyIds } from '../common/decorators/allowed-property-ids.decorator';
+import type { AllowedProperties } from '../common/helpers/property-access.helper';
 import { PlanAccessGuard } from '../access-control/plan-access.guard';
 import { RequireMenu } from '../access-control/decorators/require-menu.decorator';
 import { RequirePermission } from '../access-control/decorators/require-permission.decorator';
@@ -61,7 +63,10 @@ export class PropertiesController {
 
   // Nested under property-groups
   @Post('property-groups/:pgId/properties')
-  @UseGuards(PlanAccessGuard)
+  @UseGuards(PlanAccessGuard, OrgRoleGuard)
+  // Creating or editing inventory is an owner/admin task: it spends plan
+  // capacity and changes what the organization can bill.
+  @OrgRoles('OWNER', 'ADMIN')
   @RequireMenu(MENU_CODES.LANDLORD_PROPERTIES)
   @RequirePermission(PERMISSION_CODES.PROPERTY_CREATE)
   @ApiOperation({ summary: 'Create a property' })
@@ -86,8 +91,9 @@ export class PropertiesController {
   async findAllProperties(
     @Param('pgId') pgId: string,
     @Query() pagination: PaginationDto,
+    @AllowedPropertyIds() allowed: AllowedProperties,
   ) {
-    return this.propertiesService.findAllProperties(pgId, pagination);
+    return this.propertiesService.findAllProperties(pgId, pagination, allowed);
   }
 
   @Get('property-groups/:pgId/properties/:id')
@@ -101,12 +107,16 @@ export class PropertiesController {
   async findPropertyById(
     @Param('pgId') pgId: string,
     @Param('id') propertyId: string,
+    @AllowedPropertyIds() allowed: AllowedProperties,
   ) {
-    return this.propertiesService.findPropertyById(pgId, propertyId);
+    return this.propertiesService.findPropertyById(pgId, propertyId, allowed);
   }
 
   @Patch('property-groups/:pgId/properties/:id')
-  @UseGuards(PlanAccessGuard)
+  @UseGuards(PlanAccessGuard, OrgRoleGuard)
+  // Creating or editing inventory is an owner/admin task: it spends plan
+  // capacity and changes what the organization can bill.
+  @OrgRoles('OWNER', 'ADMIN')
   @RequireMenu(MENU_CODES.LANDLORD_PROPERTIES)
   @RequirePermission(PERMISSION_CODES.PROPERTY_UPDATE)
   @ApiOperation({ summary: 'Update a property' })
@@ -128,7 +138,10 @@ export class PropertiesController {
   }
 
   @Post('property-groups/:pgId/properties/:id/image')
-  @UseGuards(PlanAccessGuard)
+  @UseGuards(PlanAccessGuard, OrgRoleGuard)
+  // Creating or editing inventory is an owner/admin task: it spends plan
+  // capacity and changes what the organization can bill.
+  @OrgRoles('OWNER', 'ADMIN')
   @RequireMenu(MENU_CODES.LANDLORD_PROPERTIES)
   @RequirePermission(PERMISSION_CODES.PROPERTY_UPDATE)
   @UseInterceptors(FileInterceptor('image', propertyImageMulterOptions))
@@ -158,7 +171,10 @@ export class PropertiesController {
   }
 
   @Delete('property-groups/:pgId/properties/:id/image')
-  @UseGuards(PlanAccessGuard)
+  @UseGuards(PlanAccessGuard, OrgRoleGuard)
+  // Creating or editing inventory is an owner/admin task: it spends plan
+  // capacity and changes what the organization can bill.
+  @OrgRoles('OWNER', 'ADMIN')
   @RequireMenu(MENU_CODES.LANDLORD_PROPERTIES)
   @RequirePermission(PERMISSION_CODES.PROPERTY_UPDATE)
   @ApiOperation({ summary: 'Remove the property image' })
@@ -199,7 +215,10 @@ export class PropertiesController {
   }
 
   @Post('property-groups/:pgId/properties/:propId/units')
-  @UseGuards(PlanAccessGuard)
+  @UseGuards(PlanAccessGuard, OrgRoleGuard)
+  // Creating or editing inventory is an owner/admin task: it spends plan
+  // capacity and changes what the organization can bill.
+  @OrgRoles('OWNER', 'ADMIN')
   @RequireMenu(MENU_CODES.LANDLORD_PROPERTIES)
   @RequirePermission(PERMISSION_CODES.UNIT_CREATE)
   @ApiOperation({ summary: 'Create a unit' })
@@ -224,12 +243,14 @@ export class PropertiesController {
   async findUnitsByProperty(
     @Param('propId') propId: string,
     @Query() query: ListUnitsQueryDto,
+    @AllowedPropertyIds() allowed: AllowedProperties,
   ) {
     const { page, limit, status } = query;
     return this.propertiesService.findUnitsByProperty(
       propId,
       { page, limit },
       status,
+      allowed,
     );
   }
 
@@ -245,12 +266,14 @@ export class PropertiesController {
   async findUnitsByPropertyGroup(
     @Param('pgId') pgId: string,
     @Query() query: ListUnitsQueryDto,
+    @AllowedPropertyIds() allowed: AllowedProperties,
   ) {
     const { page, limit, status } = query;
     return this.propertiesService.findUnitsByPropertyGroup(
       pgId,
       { page, limit },
       status,
+      allowed,
     );
   }
 
@@ -262,8 +285,11 @@ export class PropertiesController {
   @ApiResponse({ status: 200, description: 'Unit detail' })
   @ApiResponse({ status: 403, description: 'Forbidden' })
   @ApiResponse({ status: 404, description: 'Not found' })
-  async findUnitById(@Param('unitId') unitId: string) {
-    return this.propertiesService.findUnitById(unitId);
+  async findUnitById(
+    @Param('unitId') unitId: string,
+    @AllowedPropertyIds() allowed: AllowedProperties,
+  ) {
+    return this.propertiesService.findUnitById(unitId, allowed);
   }
 
   @Patch('property-groups/:pgId/units/:unitId')
@@ -326,12 +352,18 @@ export class PropertiesController {
     status: 200,
     description: 'Slots with current lease per slot',
   })
-  async findSlots(@Param('unitId') unitId: string) {
-    return this.unitSlotsService.findAll(unitId);
+  async findSlots(
+    @Param('unitId') unitId: string,
+    @AllowedPropertyIds() allowed: AllowedProperties,
+  ) {
+    return this.unitSlotsService.findAll(unitId, allowed);
   }
 
   @Post('property-groups/:pgId/units/:unitId/slots')
-  @UseGuards(PlanAccessGuard)
+  @UseGuards(PlanAccessGuard, OrgRoleGuard)
+  // Creating or editing inventory is an owner/admin task: it spends plan
+  // capacity and changes what the organization can bill.
+  @OrgRoles('OWNER', 'ADMIN')
   @RequireMenu(MENU_CODES.LANDLORD_PROPERTIES)
   @RequirePermission(PERMISSION_CODES.UNIT_UPDATE)
   @ApiOperation({
@@ -350,7 +382,10 @@ export class PropertiesController {
   }
 
   @Patch('property-groups/:pgId/units/:unitId/slots/:slotId')
-  @UseGuards(PlanAccessGuard)
+  @UseGuards(PlanAccessGuard, OrgRoleGuard)
+  // Creating or editing inventory is an owner/admin task: it spends plan
+  // capacity and changes what the organization can bill.
+  @OrgRoles('OWNER', 'ADMIN')
   @RequireMenu(MENU_CODES.LANDLORD_PROPERTIES)
   @RequirePermission(PERMISSION_CODES.UNIT_UPDATE)
   @ApiOperation({

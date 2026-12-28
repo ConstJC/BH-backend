@@ -1,4 +1,9 @@
 import {
+  assertAllowed,
+  assertPropertyAllowed,
+  type AllowedProperties,
+} from '../common/helpers/property-access.helper';
+import {
   ConflictException,
   Injectable,
   NotFoundException,
@@ -20,7 +25,8 @@ import type {
 export class AccountsService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async list(propertyId: string) {
+  async list(propertyId: string, allowed: AllowedProperties = null) {
+    assertPropertyAllowed(allowed, propertyId);
     await this.requireProperty(propertyId);
     return this.prisma.utilityAccount.findMany({
       where: { propertyId },
@@ -85,7 +91,8 @@ export class AccountsService {
     return updated;
   }
 
-  async members(accountId: string) {
+  async members(accountId: string, allowed: AllowedProperties = null) {
+    await assertAllowed.utilityAccount(this.prisma, allowed, accountId);
     await this.require(accountId);
     return this.prisma.utilityAccountMember.findMany({
       where: { accountId, effectiveUntil: null },

@@ -47,6 +47,8 @@ const FUNCTIONS: Check[] = [
   { name: "assert_allocation_within_payment", spec: "9 · a payment may never be over-allocated" },
   { name: "fn_meter_unit_in_property", spec: "v4.1 · meter unit is in its property" },
   { name: "fn_utility_member_rules", spec: "v4.1 · one account per room per utility" },
+  { name: "assert_refund_within_payment", spec: "plans · refunds never exceed the captured amount" },
+  { name: "forbid_refund_change", spec: "plans · refund records are append-only" },
 ];
 
 const TRIGGERS: Check[] = [
@@ -54,6 +56,8 @@ const TRIGGERS: Check[] = [
   { name: "trg_allocation_within_payment", spec: "9 · a payment may never be over-allocated" },
   { name: "trg_meter_unit_in_property", spec: "v4.1 · meter unit is in its property" },
   { name: "trg_utility_member_rules", spec: "v4.1 · one account per room per utility" },
+  { name: "trg_refund_within_payment", spec: "plans · refunds never exceed the captured amount" },
+  { name: "trg_refund_append_only", spec: "plans · refund records are append-only" },
 ];
 
 const CHECK_CONSTRAINTS: Check[] = [
@@ -61,6 +65,7 @@ const CHECK_CONSTRAINTS: Check[] = [
   { name: "ck_allocation_amount_positive", spec: "9 · allocation amount > 0" },
   { name: "chk_meter_kind_unit", spec: "v4.1 · only submeters have a unit" },
   { name: "chk_occupant_count_positive", spec: "v4.1 · headcount >= 1" },
+  { name: "ck_refund_amount_positive", spec: "plans · refund amount > 0" },
 ];
 
 /** Generated columns are the source of truth for computed money. */

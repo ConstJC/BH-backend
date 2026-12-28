@@ -1,3 +1,5 @@
+import { AllowedPropertyIds } from '../common/decorators/allowed-property-ids.decorator';
+import type { AllowedProperties } from '../common/helpers/property-access.helper';
 import {
   Body,
   Controller,
@@ -41,8 +43,11 @@ export class PaymentsController {
       'Filter by status, method, lease or date range. Each row reports how much ' +
       'of the payment is allocated and how much is still unapplied.',
   })
-  findAll(@Query() query: ListPaymentsQueryDto) {
-    return this.payments.findAll(query);
+  findAll(
+    @Query() query: ListPaymentsQueryDto,
+    @AllowedPropertyIds() allowed: AllowedProperties,
+  ) {
+    return this.payments.findAll(query, allowed);
   }
 
   @Get(':paymentId')
@@ -50,8 +55,11 @@ export class PaymentsController {
   @ApiOperation({
     summary: 'Payment detail with allocations and gateway transactions',
   })
-  findOne(@Param('paymentId') paymentId: string) {
-    return this.payments.findOne(paymentId);
+  findOne(
+    @Param('paymentId') paymentId: string,
+    @AllowedPropertyIds() allowed: AllowedProperties,
+  ) {
+    return this.payments.findOne(paymentId, allowed);
   }
 
   @Post()
@@ -74,9 +82,10 @@ export class PaymentsController {
     @Param('pgId') pgId: string,
     @GetUser('id') userId: string,
     @Body() dto: RecordPaymentDto,
+    @AllowedPropertyIds() allowed: AllowedProperties,
     @Headers('idempotency-key') idempotencyKey?: string,
   ) {
-    return this.payments.record(pgId, userId, dto, idempotencyKey);
+    return this.payments.record(pgId, userId, dto, idempotencyKey, allowed);
   }
 
   @Post(':paymentId/confirm')
@@ -90,8 +99,9 @@ export class PaymentsController {
     @Param('pgId') pgId: string,
     @Param('paymentId') paymentId: string,
     @GetUser('id') userId: string,
+    @AllowedPropertyIds() allowed: AllowedProperties,
   ) {
-    return this.payments.confirm(pgId, paymentId, userId);
+    return this.payments.confirm(pgId, paymentId, userId, allowed);
   }
 
   @Post(':paymentId/reject')
@@ -103,8 +113,9 @@ export class PaymentsController {
     @Param('paymentId') paymentId: string,
     @GetUser('id') userId: string,
     @Body() dto: RejectPaymentDto,
+    @AllowedPropertyIds() allowed: AllowedProperties,
   ) {
-    return this.payments.reject(paymentId, userId, dto);
+    return this.payments.reject(paymentId, userId, dto, allowed);
   }
 
   @Post(':paymentId/allocations')

@@ -1,6 +1,15 @@
+import { AdminPermissionGuard } from './access/admin-permission.guard';
+import {
+  AdminSelfService,
+  CurrentAdminAccess,
+  RequirePermission,
+} from './access/require-permission.decorator';
+import { ADMIN_PERMISSION_CODES } from './access/admin-permission-codes';
+import { hasPermission, type AdminAccess } from './access/admin-access';
 import {
   Body,
   Controller,
+  ForbiddenException,
   Get,
   Param,
   Patch,
@@ -30,7 +39,13 @@ import { UpdateSubscriptionPlanStatusDto } from './dto/update-subscription-plan-
 
 @ApiTags('Admin')
 @Controller('admin')
-@UseGuards(JwtAuthGuard, RolesGuard, UserTypeGuard, OrgScopeGuard)
+@UseGuards(
+  JwtAuthGuard,
+  RolesGuard,
+  UserTypeGuard,
+  OrgScopeGuard,
+  AdminPermissionGuard,
+)
 @Roles(UserRole.ADMIN)
 @UserTypes(UserType.SYSTEM_ADMIN)
 // The platform admin reads across every organization by definition. Both
@@ -42,6 +57,7 @@ export class AdminController {
   constructor(private readonly adminService: AdminService) {}
 
   @Get('users')
+  @RequirePermission(ADMIN_PERMISSION_CODES.USER_VIEW)
   async getUsers(
     @Query('page') page = 1,
     @Query('limit') limit = 20,
@@ -63,20 +79,24 @@ export class AdminController {
   }
 
   @Get('users/:id/details')
+  @RequirePermission(ADMIN_PERMISSION_CODES.USER_VIEW)
   async getUserDetails(@Param('id') id: string) {
     return this.adminService.getUserDetails(id);
   }
 
   @Patch('users/:id')
+  @RequirePermission(ADMIN_PERMISSION_CODES.USER_EDIT)
   async updateUser(
     @GetUser('id') currentUserId: string,
+    @CurrentAdminAccess() access: AdminAccess,
     @Param('id') id: string,
     @Body() dto: AdminUpdateUserDto,
   ) {
-    return this.adminService.updateUser(currentUserId, id, dto);
+    return this.adminService.updateUser(currentUserId, id, dto, access);
   }
 
   @Post('users/:id/resend-invite')
+  @RequirePermission(ADMIN_PERMISSION_CODES.USER_CREATE)
   async resendUserInvite(
     @GetUser('id') currentUserId: string,
     @Param('id') id: string,
@@ -85,14 +105,17 @@ export class AdminController {
   }
 
   @Post('users')
+  @RequirePermission(ADMIN_PERMISSION_CODES.USER_CREATE)
   async createUser(
     @GetUser('id') currentUserId: string,
+    @CurrentAdminAccess() access: AdminAccess,
     @Body() dto: CreateAdminUserDto,
   ) {
-    return this.adminService.createUser(currentUserId, dto);
+    return this.adminService.createUser(currentUserId, dto, access);
   }
 
   @Get('property-groups')
+  @RequirePermission(ADMIN_PERMISSION_CODES.ORG_VIEW)
   async getPropertyGroups(
     @Query('page') page = 1,
     @Query('limit') limit = 20,
@@ -112,6 +135,7 @@ export class AdminController {
   }
 
   @Post('property-groups')
+  @RequirePermission(ADMIN_PERMISSION_CODES.ORG_CREATE)
   async createPropertyGroup(
     @GetUser('id') currentUserId: string,
     @Body() dto: CreateAdminPropertyGroupDto,
@@ -120,24 +144,41 @@ export class AdminController {
   }
 
   @Patch('property-groups/:id')
+  @RequirePermission(ADMIN_PERMISSION_CODES.ORG_EDIT)
   async updatePropertyGroup(
+    @GetUser('id') currentUserId: string,
+    @CurrentAdminAccess() access: AdminAccess,
     @Param('id') id: string,
     @Body() dto: AdminUpdatePropertyGroupDto,
   ) {
-    return this.adminService.updatePropertyGroup(id, dto);
+    // Suspending or reinstating needs its own permission on top of editing.
+    if (
+      (dto.status !== undefined ||
+        dto.suspensionReason !== undefined ||
+        dto.suspensionNote !== undefined) &&
+      !hasPermission(access, ADMIN_PERMISSION_CODES.ORG_SUSPEND)
+    ) {
+      throw new ForbiddenException(
+        'Your team role cannot suspend or reinstate a business',
+      );
+    }
+    return this.adminService.updatePropertyGroup(currentUserId, id, dto);
   }
 
   @Get('property-groups/:id/details')
+  @RequirePermission(ADMIN_PERMISSION_CODES.ORG_VIEW)
   async getPropertyGroupDetails(@Param('id') id: string) {
     return this.adminService.getPropertyGroupDetails(id);
   }
 
   @Get('stats')
+  @RequirePermission(ADMIN_PERMISSION_CODES.DASHBOARD_VIEW)
   async getDashboardStats() {
     return this.adminService.getDashboardStats();
   }
 
   @Get('subscriptions')
+  @RequirePermission(ADMIN_PERMISSION_CODES.SUBSCRIPTION_VIEW)
   async getSubscriptions(
     @Query('page') page = 1,
     @Query('limit') limit = 20,
@@ -157,6 +198,7 @@ export class AdminController {
   }
 
   @Post('subscriptions')
+  @RequirePermission(ADMIN_PERMISSION_CODES.SUBSCRIPTION_ASSIGN)
   async assignSubscription(
     @GetUser('id') currentUserId: string,
     @Body() dto: AssignSubscriptionDto,
@@ -165,6 +207,7 @@ export class AdminController {
   }
 
   @Post('subscription-plans')
+  @RequirePermission(ADMIN_PERMISSION_CODES.PLAN_CREATE)
   async createSubscriptionPlan(
     @GetUser('id') currentUserId: string,
     @Body() dto: CreateSubscriptionPlanDto,
@@ -173,6 +216,7 @@ export class AdminController {
   }
 
   @Get('subscription-plans')
+  @RequirePermission(ADMIN_PERMISSION_CODES.PLAN_VIEW)
   async getSubscriptionPlans(
     @Query('page') page = 1,
     @Query('limit') limit = 20,
@@ -192,6 +236,7 @@ export class AdminController {
   }
 
   @Patch('subscription-plans/:id')
+  @RequirePermission(ADMIN_PERMISSION_CODES.PLAN_EDIT)
   async updateSubscriptionPlan(
     @GetUser('id') currentUserId: string,
     @Param('id') id: string,
@@ -201,6 +246,7 @@ export class AdminController {
   }
 
   @Patch('subscription-plans/:id/status')
+  @RequirePermission(ADMIN_PERMISSION_CODES.PLAN_EDIT)
   async updateSubscriptionPlanStatus(
     @Param('id') id: string,
     @Body() dto: UpdateSubscriptionPlanStatusDto,
@@ -209,16 +255,33 @@ export class AdminController {
   }
 
   @Get('access/menus')
+  @RequirePermission(ADMIN_PERMISSION_CODES.PLAN_VIEW)
   async getAccessMenus() {
     return this.adminService.getAccessMenus();
   }
 
   @Get('access/permissions')
+  @RequirePermission(ADMIN_PERMISSION_CODES.PLAN_VIEW)
   async getAccessPermissions() {
     return this.adminService.getAccessPermissions();
   }
 
+  /** The caller's own team roles, menus and permissions, for the sidebar. */
+  @Get('me/access')
+  @AdminSelfService()
+  getMyAccess(@CurrentAdminAccess() access: AdminAccess) {
+    return access;
+  }
+
+  /** Active roles that can be given to a RentHub team member. */
+  @Get('access/roles')
+  @RequirePermission(ADMIN_PERMISSION_CODES.USER_ASSIGN_ROLE)
+  async getAssignableRoles(@CurrentAdminAccess() access: AdminAccess) {
+    return this.adminService.getAssignableRoles(access);
+  }
+
   @Get('audit')
+  @RequirePermission(ADMIN_PERMISSION_CODES.AUDIT_VIEW)
   async getAudit(
     @Query('page') page = 1,
     @Query('limit') limit = 50,

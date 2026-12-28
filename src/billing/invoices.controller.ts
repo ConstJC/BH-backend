@@ -1,3 +1,5 @@
+import { AllowedPropertyIds } from '../common/decorators/allowed-property-ids.decorator';
+import type { AllowedProperties } from '../common/helpers/property-access.helper';
 import {
   Body,
   Controller,
@@ -48,15 +50,21 @@ export class InvoicesController {
       'Filter by status, lease, period or overdue-only. Paginated server-side, ' +
       'with billed / paid / outstanding totals in meta over the whole filtered set.',
   })
-  findAll(@Query() query: ListInvoicesQueryDto) {
-    return this.invoices.findAll(query);
+  findAll(
+    @Query() query: ListInvoicesQueryDto,
+    @AllowedPropertyIds() allowed: AllowedProperties,
+  ) {
+    return this.invoices.findAll(query, allowed);
   }
 
   @Get('invoices/:invoiceId')
   @OrgRoles('OWNER', 'ADMIN', 'STAFF')
   @ApiOperation({ summary: 'Invoice detail with all lines and allocations' })
-  findOne(@Param('invoiceId') invoiceId: string) {
-    return this.invoices.findOne(invoiceId);
+  findOne(
+    @Param('invoiceId') invoiceId: string,
+    @AllowedPropertyIds() allowed: AllowedProperties,
+  ) {
+    return this.invoices.findOne(invoiceId, allowed);
   }
 
   @Post('invoices')

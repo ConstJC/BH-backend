@@ -1,7 +1,6 @@
 import { Module } from '@nestjs/common';
 import { LeasesController } from './leases.controller';
 import { LeasesService } from './leases.service';
-import { PrismaService } from '../prisma/prisma.service';
 import { AccessControlModule } from '../access-control/access-control.module';
 import { BillingModule } from '../billing/billing.module';
 import { DepositsModule } from '../deposits/deposits.module';
@@ -14,7 +13,7 @@ import { DepositsModule } from '../deposits/deposits.module';
 @Module({
   imports: [AccessControlModule, BillingModule, DepositsModule],
   controllers: [LeasesController],
-  providers: [LeasesService, PrismaService],
+  providers: [LeasesService],
   exports: [LeasesService],
 })
 export class LeasesModule {}

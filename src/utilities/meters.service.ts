@@ -1,4 +1,9 @@
 import {
+  assertAllowed,
+  assertPropertyAllowed,
+  type AllowedProperties,
+} from '../common/helpers/property-access.helper';
+import {
   ConflictException,
   Injectable,
   NotFoundException,
@@ -38,7 +43,8 @@ export class MetersService {
     private readonly storage: StorageService,
   ) {}
 
-  async list(propertyId: string) {
+  async list(propertyId: string, allowed: AllowedProperties = null) {
+    assertPropertyAllowed(allowed, propertyId);
     await this.requireProperty(propertyId);
     return this.prisma.meter.findMany({
       where: { propertyId },
@@ -215,7 +221,8 @@ export class MetersService {
     });
   }
 
-  async readings(meterId: string) {
+  async readings(meterId: string, allowed: AllowedProperties = null) {
+    await assertAllowed.meter(this.prisma, allowed, meterId);
     await this.requireMeter(meterId);
     const rows = await this.prisma.utilityReading.findMany({
       where: { meterId },
@@ -230,7 +237,9 @@ export class MetersService {
     actor: Actor,
     meterId: string,
     dto: CreateReadingDto,
+    allowed: AllowedProperties = null,
   ) {
+    await assertAllowed.meter(this.prisma, allowed, meterId);
     const meter = await this.requireMeter(meterId);
     if (meter.removedAt) {
       throw new ConflictException('This meter has been removed');
@@ -326,7 +335,13 @@ export class MetersService {
   }
 
   /** Rooms to read, in walking order: floor, then room. */
-  async worklist(pgId: string, propertyId: string, accountId?: string) {
+  async worklist(
+    pgId: string,
+    propertyId: string,
+    accountId?: string,
+    allowed: AllowedProperties = null,
+  ) {
+    assertPropertyAllowed(allowed, propertyId);
     await this.requireProperty(propertyId);
     let catalogId: string | undefined;
     if (accountId) {

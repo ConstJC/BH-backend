@@ -16,6 +16,19 @@ import { UpdateMemberRoleDto } from './dto/update-member-role.dto';
 import { MailService } from '../mail/mail.service';
 import { AUTH_CONSTANTS } from '../auth/constants/auth.constants';
 import { AccessControlService } from '../access-control/access-control.service';
+import { checkSubscriptionLimit } from '../common/helpers/subscription-limit.helper';
+import {
+  countSpaces,
+  lockOrganizationCapacity,
+} from '../common/helpers/space-usage.helper';
+import { resolveEntitlements } from '../common/entitlements/entitlement-resolver';
+import {
+  planInviteAccess,
+  propertyWhere,
+  type AllowedProperties,
+} from '../common/helpers/property-access.helper';
+import { acceptPendingMembership } from '../common/helpers/member-invitation.helper';
+import type { SetPropertyAccessDto } from './dto/set-property-access.dto';
 import * as bcrypt from 'bcrypt';
 import * as crypto from 'crypto';
 
@@ -82,6 +95,8 @@ export class PropertyGroupsService {
           currencyCode: dto.currencyCode ?? 'PHP',
           timezone: dto.timezone ?? 'Asia/Manila',
           createdBy: userId,
+          // Starting on a trial uses up the organization's one trial.
+          ...(freePlan.trialDays > 0 ? { trialConsumedAt: new Date() } : {}),
         },
       });
       // The creator is a member immediately, not a pending invitee —
@@ -115,6 +130,9 @@ export class PropertyGroupsService {
           currentPeriodStart: now,
           currentPeriodEnd: periodEnd,
           trialEndsAt,
+          // The price it signed up at, so a later catalog change does not
+          // reach this subscription on its own.
+          priceAmount: freePlan.priceAmount,
           events: {
             create: {
               eventType: 'CREATED',
@@ -159,8 +177,10 @@ export class PropertyGroupsService {
   }
 
   async findAll(userId: string) {
+    // A pending invitation is not a membership yet: listing it here would put
+    // an organization in the switcher that answers 403 on every route.
     const members = await this.prisma.propertyGroupMember.findMany({
-      where: { userId, deletedAt: null },
+      where: { userId, deletedAt: null, acceptedAt: { not: null } },
       include: {
         propertyGroup: true,
         role: true,
@@ -195,6 +215,93 @@ export class PropertyGroupsService {
           }
         : null,
     }));
+  }
+
+  /** Invitations addressed to this user that they have not answered yet. */
+  async listInvitations(userId: string) {
+    const pending = await this.prisma.propertyGroupMember.findMany({
+      where: {
+        userId,
+        acceptedAt: null,
+        deletedAt: null,
+        propertyGroup: { deletedAt: null },
+      },
+      orderBy: { invitedAt: 'desc' },
+      select: {
+        id: true,
+        invitedAt: true,
+        hasAllProperties: true,
+        role: { select: { code: true, name: true } },
+        propertyGroup: { select: { id: true, groupName: true } },
+      },
+    });
+    return pending.map((m) => ({
+      id: m.id,
+      invitedAt: m.invitedAt,
+      role: m.role,
+      hasAllProperties: m.hasAllProperties,
+      propertyGroup: m.propertyGroup,
+    }));
+  }
+
+  /**
+   * Accepts one of the caller's own pending invitations. Re-checks the seat
+   * (a downgrade or lapse since the invite blocks it with a 402) and is a
+   * no-op for an invitation that is already accepted.
+   */
+  async acceptInvitation(userId: string, memberId: string) {
+    const invite = await this.prisma.propertyGroupMember.findFirst({
+      where: { id: memberId, userId, deletedAt: null },
+      select: {
+        id: true,
+        propertyGroupId: true,
+        acceptedAt: true,
+        propertyGroup: { select: { deletedAt: true, isSuspended: true } },
+      },
+    });
+    if (!invite || invite.propertyGroup.deletedAt) {
+      throw new NotFoundException('Invitation not found');
+    }
+    if (invite.acceptedAt) {
+      return { id: invite.id, propertyGroupId: invite.propertyGroupId };
+    }
+    if (invite.propertyGroup.isSuspended) {
+      throw new ConflictException(
+        'This organization is on hold, so the invitation cannot be accepted now.',
+      );
+    }
+    const accepted = await this.prisma.$transaction((tx) =>
+      acceptPendingMembership(tx, invite),
+    );
+    if (accepted) {
+      await createAuditTrail(this.prisma, {
+        userId,
+        action: AuditAction.UPDATE,
+        tableName: 'property_group_members',
+        recordId: invite.id,
+        newValues: { invitation: 'ACCEPTED' },
+      });
+    }
+    return { id: invite.id, propertyGroupId: invite.propertyGroupId };
+  }
+
+  /** Declines the caller's own pending invitation and frees the seat it held. */
+  async declineInvitation(userId: string, memberId: string) {
+    const { count } = await this.prisma.propertyGroupMember.updateMany({
+      where: { id: memberId, userId, acceptedAt: null, deletedAt: null },
+      data: { deletedAt: new Date() },
+    });
+    if (count !== 1) {
+      throw new NotFoundException('Invitation not found');
+    }
+    await createAuditTrail(this.prisma, {
+      userId,
+      action: AuditAction.UPDATE,
+      tableName: 'property_group_members',
+      recordId: memberId,
+      newValues: { invitation: 'DECLINED' },
+    });
+    return { message: 'Invitation declined' };
   }
 
   async update(id: string, userId: string, dto: UpdatePropertyGroupDto) {
@@ -232,12 +339,18 @@ export class PropertyGroupsService {
           select: { id: true, email: true, firstName: true, lastName: true },
         },
         role: { select: { code: true, name: true } },
+        propertyAccess: { select: { propertyId: true } },
       },
+      orderBy: [{ invitedAt: 'asc' }],
     });
     return members.map((m) => ({
       id: m.id,
       user: m.user,
       role: m.role,
+      invitedAt: m.invitedAt,
+      acceptedAt: m.acceptedAt,
+      hasAllProperties: m.hasAllProperties,
+      propertyIds: m.propertyAccess.map((row) => row.propertyId),
     }));
   }
 
@@ -279,6 +392,8 @@ export class PropertyGroupsService {
     if (!propertyGroup) {
       throw new NotFoundException('Property group not found');
     }
+    const access = planInviteAccess(orgRole.code, dto);
+    await this.assertPropertiesBelongToOrg(propertyGroupId, access.propertyIds);
     if (existingUser?.deletedAt) {
       throw new ConflictException('User account is archived');
     }
@@ -302,18 +417,38 @@ export class PropertyGroupsService {
     }
 
     if (existingUser?.id) {
-      const member = await this.prisma.propertyGroupMember.create({
-        data: {
-          propertyGroupId,
-          userId: existingUser.id,
-          roleId: orgRole.id,
-        },
-        include: {
-          user: {
-            select: { id: true, email: true, firstName: true, lastName: true },
+      const member = await this.prisma.$transaction(async (tx) => {
+        // The seat is reserved by the invitation itself, under the same lock
+        // that guards property and space creation.
+        await lockOrganizationCapacity(tx, propertyGroupId);
+        await checkSubscriptionLimit(tx, propertyGroupId, 'seat');
+        const created = await tx.propertyGroupMember.create({
+          data: {
+            propertyGroupId,
+            userId: existingUser.id,
+            roleId: orgRole.id,
+            hasAllProperties: access.hasAllProperties,
           },
-          role: { select: { code: true, name: true } },
-        },
+          include: {
+            user: {
+              select: {
+                id: true,
+                email: true,
+                firstName: true,
+                lastName: true,
+              },
+            },
+            role: { select: { code: true, name: true } },
+          },
+        });
+        await tx.propertyMemberAccess.createMany({
+          data: access.propertyIds.map((propertyId) => ({
+            propertyGroupId,
+            memberId: created.id,
+            propertyId,
+          })),
+        });
+        return created;
       });
       await createAuditTrail(this.prisma, {
         userId,
@@ -339,6 +474,8 @@ export class PropertyGroupsService {
     );
 
     const invitedMember = await this.prisma.$transaction(async (tx) => {
+      await lockOrganizationCapacity(tx, propertyGroupId);
+      await checkSubscriptionLimit(tx, propertyGroupId, 'seat');
       const invitedUser = await tx.user.create({
         data: {
           email,
@@ -359,6 +496,7 @@ export class PropertyGroupsService {
           propertyGroupId,
           userId: invitedUser.id,
           roleId: orgRole.id,
+          hasAllProperties: access.hasAllProperties,
         },
         include: {
           user: {
@@ -366,6 +504,14 @@ export class PropertyGroupsService {
           },
           role: { select: { code: true, name: true } },
         },
+      });
+
+      await tx.propertyMemberAccess.createMany({
+        data: access.propertyIds.map((propertyId) => ({
+          propertyGroupId,
+          memberId: member.id,
+          propertyId,
+        })),
       });
 
       await createAuditTrail(tx, {
@@ -377,6 +523,8 @@ export class PropertyGroupsService {
           email,
           roleCode: dto.roleCode,
           invited: true,
+          hasAllProperties: access.hasAllProperties,
+          propertyIds: access.propertyIds,
         },
       });
 
@@ -407,6 +555,90 @@ export class PropertyGroupsService {
     }
 
     return invitedMember;
+  }
+
+  /** Every id must be a live property of this organization. */
+  private async assertPropertiesBelongToOrg(
+    propertyGroupId: string,
+    propertyIds: string[],
+  ) {
+    if (propertyIds.length === 0) return;
+    const found = await this.prisma.property.count({
+      where: { id: { in: propertyIds }, propertyGroupId },
+    });
+    if (found !== propertyIds.length) {
+      throw new BadRequestException(
+        'One or more properties do not exist in this organization',
+      );
+    }
+  }
+
+  /**
+   * Replaces which properties a staff member may work in. Owners and
+   * administrators cannot be narrowed: they always see everything, so a stored
+   * restriction on them would silently do nothing.
+   */
+  async setMemberPropertyAccess(
+    propertyGroupId: string,
+    memberId: string,
+    userId: string,
+    dto: SetPropertyAccessDto,
+  ) {
+    const member = await this.prisma.propertyGroupMember.findFirst({
+      where: { id: memberId, propertyGroupId },
+      include: { role: { select: { code: true } } },
+    });
+    if (!member) {
+      throw new NotFoundException('Member not found');
+    }
+    const access = planInviteAccess(member.role.code, {
+      hasAllProperties: dto.hasAllProperties,
+      propertyIds: dto.propertyIds,
+    });
+    await this.assertPropertiesBelongToOrg(propertyGroupId, access.propertyIds);
+
+    const before = await this.prisma.propertyMemberAccess.findMany({
+      where: { memberId },
+      select: { propertyId: true },
+    });
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.propertyMemberAccess.deleteMany({ where: { memberId } });
+      await tx.propertyMemberAccess.createMany({
+        data: access.propertyIds.map((propertyId) => ({
+          propertyGroupId,
+          memberId,
+          propertyId,
+        })),
+      });
+      await tx.propertyGroupMember.update({
+        where: { id: memberId },
+        data: {
+          hasAllProperties: access.hasAllProperties,
+          version: { increment: 1 },
+        },
+      });
+      await createAuditTrail(tx, {
+        userId,
+        action: AuditAction.UPDATE,
+        tableName: 'property_group_members',
+        recordId: memberId,
+        oldValues: {
+          hasAllProperties: member.hasAllProperties,
+          propertyIds: before.map((row) => row.propertyId),
+        },
+        newValues: {
+          hasAllProperties: access.hasAllProperties,
+          propertyIds: access.propertyIds,
+        },
+      });
+    });
+
+    return {
+      memberId,
+      hasAllProperties: access.hasAllProperties,
+      propertyIds: access.propertyIds,
+    };
   }
 
   async updateMemberRole(
@@ -490,23 +722,26 @@ export class PropertyGroupsService {
   }
 
   async getSubscription(propertyGroupId: string) {
-    const sub = await this.prisma.subscription.findFirst({
-      where: {
-        propertyGroupId,
-        status: { in: ['ACTIVE', 'TRIALING'] },
-        deletedAt: null,
-      },
-      include: { subscriptionPlan: true },
-    });
-    if (!sub) {
+    // The same resolver the limit checks use, so the page shows the plan that
+    // actually applies: Free after a trial or cancellation, the plan a past-due
+    // organization is still on, and so on.
+    const entitlements = await resolveEntitlements(
+      this.prisma,
+      propertyGroupId,
+    );
+    const { plan, subscription } = entitlements;
+    if (!plan) {
       throw new NotFoundException('No active subscription');
     }
-    const [properties, units, tenants] = await Promise.all([
-      this.prisma.property.count({
+
+    const [propertyIds, seats, tenants] = await Promise.all([
+      this.prisma.property.findMany({
         where: { propertyGroupId, deletedAt: null },
+        select: { id: true },
       }),
-      this.prisma.unit.count({
-        where: { property: { propertyGroupId }, deletedAt: null },
+      // Pending invitations hold a seat, as they do when the limit is checked.
+      this.prisma.propertyGroupMember.count({
+        where: { propertyGroupId, deletedAt: null },
       }),
       this.prisma.lease
         .findMany({
@@ -521,23 +756,47 @@ export class PropertyGroupsService {
         .then((rows) => rows.length),
     ]);
 
+    // Spaces are whole units plus bed slots, the same count the limits use.
+    const spaces = await countSpaces(this.prisma, propertyGroupId);
+    let maxSpacesPerProperty = 0;
+    for (const { id } of propertyIds) {
+      maxSpacesPerProperty = Math.max(
+        maxSpacesPerProperty,
+        await countSpaces(this.prisma, propertyGroupId, id),
+      );
+    }
+
     const access =
       await this.accessControlService.getAccessContext(propertyGroupId);
 
     return {
-      status: sub.status,
+      // The subscription's own status when there is one; the plan may still be
+      // Free because of a fallback, which `state` says.
+      status: subscription?.status ?? 'ACTIVE',
+      state: entitlements.state,
+      isOverLimit: entitlements.isOverLimit,
+      canExpand: entitlements.canExpand,
       plan: {
-        planName: sub.subscriptionPlan.planName,
-        propertyLimit: sub.subscriptionPlan.propertyLimit,
-        unitLimit: sub.subscriptionPlan.unitLimit,
-        unitLimitPerProperty: sub.subscriptionPlan.unitLimitPerProperty,
-        tenantLimit: sub.subscriptionPlan.tenantLimit,
+        planName: plan.planName,
+        propertyLimit: plan.propertyLimit,
+        unitLimit: plan.unitLimit,
+        unitLimitPerProperty: plan.unitLimitPerProperty,
+        tenantLimit: plan.tenantLimit,
+        memberLimit: plan.memberLimit,
         access: {
           menus: access.menus,
           permissions: access.permissions,
         },
       },
-      usage: { properties, units, tenants },
+      usage: {
+        properties: propertyIds.length,
+        // `units` is kept for older clients; it is the space count.
+        units: spaces,
+        spaces,
+        maxSpacesPerProperty,
+        seats,
+        tenants,
+      },
     };
   }
 
@@ -581,8 +840,17 @@ export class PropertyGroupsService {
       }
     }
 
+    // Public plans, plus the one this organization is on, so a customer on a
+    // hidden pilot plan still sees where they stand.
     const plans = await this.prisma.subscriptionPlan.findMany({
-      where: { deletedAt: null, isActive: true },
+      where: {
+        deletedAt: null,
+        isActive: true,
+        OR: [
+          { isPublic: true },
+          ...(sub ? [{ id: sub.subscriptionPlanId }] : []),
+        ],
+      },
       orderBy: [{ sortOrder: 'asc' }, { priceAmount: 'asc' }],
       include: {
         planMenus: {
@@ -614,8 +882,12 @@ export class PropertyGroupsService {
         currencyCode: p.currencyCode,
         billingInterval: p.billingInterval as string,
         trialDays: p.trialDays,
+        // Hidden plans are arranged with an admin, so their price is not a list price.
+        isPublic: p.isPublic,
         propertyLimit: p.propertyLimit,
         unitLimit: p.unitLimit,
+        unitLimitPerProperty: p.unitLimitPerProperty,
+        memberLimit: p.memberLimit,
         tenantLimit: p.tenantLimit,
         features: p.planMenus
           .map((pm) => pm.menu)
@@ -722,7 +994,29 @@ export class PropertyGroupsService {
    * Every figure is aggregated in the database. No endpoint should depend on
    * the client fetching all the rows and reducing them.
    */
-  async getOverviewStats(propertyGroupId: string) {
+  /**
+   * `allowed` narrows every figure to the properties a restricted staff member
+   * may work in, so the dashboard cannot be used to read totals for the rest.
+   * `null` (owners, admins, unrestricted staff) leaves every query as it was.
+   */
+  async getOverviewStats(
+    propertyGroupId: string,
+    allowed: AllowedProperties = null,
+  ) {
+    // The balance view has no relation to leases, so a restricted member's
+    // arrears are summed over the leases they can reach.
+    const reachableLeaseIds =
+      allowed === null
+        ? null
+        : (
+            await this.prisma.lease.findMany({
+              where: { propertyGroupId, ...propertyWhere.lease(allowed) },
+              select: { id: true },
+            })
+          ).map((l) => l.id);
+    const viewScope =
+      reachableLeaseIds === null ? {} : { leaseId: { in: reachableLeaseIds } };
+
     const thirtyDaysOut = new Date();
     thirtyDaysOut.setDate(thirtyDaysOut.getDate() + 30);
     const now = new Date();
@@ -740,6 +1034,7 @@ export class PropertyGroupsService {
       activeLeases,
       expiringLeases,
       revenue,
+      refundedOnConfirmed,
       arrears,
       unpaidInvoices,
       overdueInvoices,
@@ -748,27 +1043,52 @@ export class PropertyGroupsService {
       recentPayments,
       recentInvoices,
     ] = await Promise.all([
-      this.prisma.property.count({ where: { propertyGroupId } }),
+      this.prisma.property.count({
+        where: { propertyGroupId, ...propertyWhere.property(allowed) },
+      }),
       this.prisma.unit.groupBy({
         by: ['status'],
-        where: { propertyGroupId },
+        where: { propertyGroupId, ...propertyWhere.unit(allowed) },
         _count: { _all: true },
       }),
       this.prisma.tenant.groupBy({
         by: ['status'],
-        where: { propertyGroupId },
+        where: { propertyGroupId, ...propertyWhere.tenant(allowed) },
         _count: { _all: true },
       }),
-      this.prisma.lease.count({ where: { propertyGroupId, status: 'ACTIVE' } }),
       this.prisma.lease.count({
         where: {
           propertyGroupId,
           status: 'ACTIVE',
+          ...propertyWhere.lease(allowed),
+        },
+      }),
+      this.prisma.lease.count({
+        where: {
+          propertyGroupId,
+          status: 'ACTIVE',
+          ...propertyWhere.lease(allowed),
           endDate: { not: null, lte: thirtyDaysOut },
         },
       }),
       this.prisma.payment.aggregate({
-        where: { propertyGroupId, status: 'CONFIRMED' },
+        where: {
+          propertyGroupId,
+          status: 'CONFIRMED',
+          ...propertyWhere.payment(allowed),
+        },
+        _sum: { amount: true },
+      }),
+      // Partial refunds of payments that are still confirmed: that money went
+      // back, so it is not revenue.
+      this.prisma.paymentRefund.aggregate({
+        where: {
+          propertyGroupId,
+          payment: {
+            status: 'CONFIRMED',
+            ...propertyWhere.payment(allowed),
+          },
+        },
         _sum: { amount: true },
       }),
       // Balance is a generated column, so it is read through the view — which
@@ -777,22 +1097,36 @@ export class PropertyGroupsService {
         where: {
           propertyGroupId,
           status: { in: ['ISSUED', 'PARTIAL', 'OVERDUE'] },
+          ...viewScope,
         },
         _sum: { balance: true },
       }),
       this.prisma.invoice.count({
-        where: { propertyGroupId, status: { in: ['ISSUED', 'PARTIAL'] } },
+        where: {
+          propertyGroupId,
+          status: { in: ['ISSUED', 'PARTIAL'] },
+          ...propertyWhere.invoice(allowed),
+        },
       }),
       this.prisma.invoice.count({
-        where: { propertyGroupId, status: 'OVERDUE' },
+        where: {
+          propertyGroupId,
+          status: 'OVERDUE',
+          ...propertyWhere.invoice(allowed),
+        },
       }),
       this.prisma.depositLedger.aggregate({
-        where: { propertyGroupId },
+        where: { propertyGroupId, lease: propertyWhere.lease(allowed) },
         _sum: { amount: true },
       }),
       // Tenant-submitted payments waiting for the landlord to confirm.
       this.prisma.payment.count({
-        where: { propertyGroupId, status: 'PENDING_REVIEW', deletedAt: null },
+        where: {
+          propertyGroupId,
+          status: 'PENDING_REVIEW',
+          deletedAt: null,
+          ...propertyWhere.payment(allowed),
+        },
       }),
       // Six months of receipts and bills for the collected-vs-billed chart.
       this.prisma.payment.findMany({
@@ -800,15 +1134,21 @@ export class PropertyGroupsService {
           propertyGroupId,
           status: 'CONFIRMED',
           deletedAt: null,
+          ...propertyWhere.payment(allowed),
           receivedAt: { gte: trendStart },
         },
-        select: { receivedAt: true, amount: true },
+        select: {
+          receivedAt: true,
+          amount: true,
+          refunds: { select: { amount: true } },
+        },
       }),
       this.prisma.invoice.findMany({
         where: {
           propertyGroupId,
           deletedAt: null,
           status: { in: ['ISSUED', 'PARTIAL', 'PAID', 'OVERDUE'] },
+          ...propertyWhere.invoice(allowed),
           periodStart: { gte: trendStart },
         },
         select: { periodStart: true, total: true },
@@ -827,9 +1167,13 @@ export class PropertyGroupsService {
     }));
     const bucket = (date: Date) =>
       collectionTrend.find((m) => m.month === date.toISOString().slice(0, 7));
+    // What a payment kept: its amount less any partial refunds.
+    const kept = (p: { amount: unknown; refunds: { amount: unknown }[] }) =>
+      Number(p.amount) -
+      p.refunds.reduce((sum, r) => sum + Number(r.amount), 0);
     for (const p of recentPayments) {
       const m = bucket(p.receivedAt);
-      if (m) m.collected += Number(p.amount);
+      if (m) m.collected += kept(p);
     }
     for (const inv of recentInvoices) {
       const m = bucket(inv.periodStart);
@@ -837,7 +1181,7 @@ export class PropertyGroupsService {
     }
     const collectedThisMonth = recentPayments
       .filter((p) => p.receivedAt >= monthStart)
-      .reduce((sum, p) => sum + Number(p.amount), 0);
+      .reduce((sum, p) => sum + kept(p), 0);
 
     const countOf = <T extends { _count: { _all: number } }>(
       rows: T[],
@@ -865,7 +1209,9 @@ export class PropertyGroupsService {
       activeTenants: countOf(tenantsByStatus, (row) => row.status === 'ACTIVE'),
       activeLeases,
       expiringLeases,
-      totalRevenue: Number(revenue._sum.amount ?? 0),
+      totalRevenue:
+        Number(revenue._sum.amount ?? 0) -
+        Number(refundedOnConfirmed._sum.amount ?? 0),
       collectedThisMonth,
       pendingReviewPayments,
       collectionTrend,

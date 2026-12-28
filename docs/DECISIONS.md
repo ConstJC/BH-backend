@@ -9,7 +9,7 @@ Format: **Decision** · **Why** · **How to apply** · **Source** (where the evi
 | D-01 | Active | Org isolation is a mechanism (guard + Prisma extension), not per-service discipline |
 | D-02 | Active | Non-members get 404, not 403 |
 | D-03 | Active | Business-rule rejections are 409, never 403 |
-| D-04 | Active | Settings → Roles/Menus is config-only; no runtime enforcement |
+| D-04 | Superseded by D-17 | Settings → Roles/Menus was config-only; it is now enforced |
 | D-05 | Active | Two separate access catalogs: plan entitlements vs. access roles |
 | D-06 | Active | No `@Cron` in the API process; billing is an explicit, org-scoped run |
 | D-07 | Active | Money is `Decimal`, never `number` |
@@ -17,7 +17,10 @@ Format: **Decision** · **Why** · **How to apply** · **Source** (where the evi
 | D-09 | Active | Never register a route that answers 501 |
 | D-10 | Active | Caretaker role + auto-reminders are **proposed, not approved/built** |
 | D-11 | Active | Code and `schema.prisma` outrank every doc |
-| D-12 | Active | Plan entitlements are feature-flagged **off** by default |
+| D-12 | Active | Plan entitlements are on by default; `PLAN_ENTITLEMENTS_ENABLED=false` turns them off |
+| D-15 | Active | Advance rent is a credit on the first rent invoices |
+| D-16 | Active | Three-day (configurable) grace after a lapsed paid period, then Free |
+| D-17 | Active | RentHub team roles are enforced: roles carry menus and permissions, people can hold several |
 
 ---
 
@@ -39,14 +42,16 @@ Format: **Decision** · **Why** · **How to apply** · **Source** (where the evi
 - **How to apply:** 403 only means "you may not do this at all" (role/type/plan). Everything else is 400/402/404/409/422.
 - **Source:** frontend `apiClient` behavior; project memory (2026-12-10).
 
-### D-04 · Roles/Menus is config-only
+### D-04 · Roles/Menus is config-only (superseded by D-17)
+> Replaced on 2026-12-28. Kept for history: everything below describes the state before team roles were built.
+
 - **Decision:** Settings → Roles and Menus (`AccessRole`, `AccessMenu`, `AccessRoleMenu`; `/admin/settings/*`) is a configuration UI + API. Nothing assigns an `AccessRole` to a user, and nothing checks one. The permission matrix (`AccessPermission`) and user-role assignment are **deliberately deferred**.
 - **Why:** the approved slice (built 2026-12-10) was config only; enforcement is a separate, larger piece with its own spec.
 - **How to apply:** never claim a role edit "takes effect". If asked to "make roles work", the follow-up is `UserAccessRole` + assignment on the Users page + sidebar filtering + a guard + the permission matrix — spec it first (AGENTS.md §3).
 - **Source:** migration `20261210100000_access_roles_menus`; `src/admin-settings/`; legacy `../../docs/old-docs/admin-settings-roles-menus-*.md`.
 
 ### D-05 · Two catalogs, don't merge
-- **Decision:** `FeatureMenu`/`FeaturePermission` (+ `SubscriptionPlanMenu`/`Permission`) gate **landlord features by subscription plan** via `PlanAccessGuard`. `AccessRole`/`AccessMenu` are the admin-portal role/menu config (D-04).
+- **Decision:** `FeatureMenu`/`FeaturePermission` (+ `SubscriptionPlanMenu`/`Permission`) gate **landlord features by subscription plan** via `PlanAccessGuard`. `AccessRole`/`AccessMenu`/`AccessPermission` are the RentHub team's roles, menus and permissions (D-17).
 - **Why:** different audiences, lifecycles, and enforcement status.
 - **How to apply:** a new landlord feature adds a code to `access-control/constants` and a plan join row — not an `AccessMenu`.
 
@@ -75,9 +80,9 @@ Format: **Decision** · **Why** · **How to apply** · **Source** (where the evi
 ### D-11 · Code outranks docs
 - **Decision:** `prisma/schema.prisma` and `src/` are the truth. When a doc disagrees, fix the doc or log it in [STATUS.md](STATUS.md) "Known drift".
 
-### D-12 · Entitlements flag
-- **Decision:** `PLAN_ENTITLEMENTS_ENABLED` defaults to `false`. With it off, `PlanAccessGuard` is a no-op.
-- **How to apply:** don't rely on plan gating in dev/test unless the flag is set; enabling it in an environment is a behavior change — ask first.
+### D-12 · Entitlements flag (on by default)
+- **Decision:** `PLAN_ENTITLEMENTS_ENABLED` defaults to **on** (changed 2026-12-22 at the owner's request; any value other than `false` keeps it on). With it off, `PlanAccessGuard` is a no-op **except** for routes marked `@RequirePaidFeature(code)` (2026-12-22): meter and reading routes (`UTILITY_READING_VIEW` / `_RECORD`), member invite (`MEMBER_INVITE`), role change (`MEMBER_ROLE_UPDATE`) and the landlord reports (`REPORT_VIEW`, `REPORT_EXPORT`). Those are checked on every request and answer **402** `PLAN_ACCESS_DENIED` (not 403, which the frontend sends to `/forbidden`). Free has none of them.
+- **How to apply:** the e2e fixture plan carries every menu and permission, so tests exercise a route's own rules; turning the flag off in an environment is a behavior change — ask first.
 
 ### D-13 · Utility metering is built in stages
 - **Decision (2026-12-16):** U1 and U2 of `utility-allocation-spec.md` are approved and built: submeters, readings, fixed-rate accounts, allocation runs, flat add-ons. Provider bills, main-meter residuals, estimates, cash custody and caretaker (U3+) are not.
@@ -86,4 +91,20 @@ Format: **Decision** · **Why** · **How to apply** · **Source** (where the evi
 
 ### D-14 · Private files use signed links
 - **Decision:** new uploads go through `StorageService`, never `uploads/`. Property images still use local disk and have not been moved.
+
+### D-15 · Advance rent is a credit on the first rent invoices
+- **Decision:** advance rent paid at lease commit covers the first N months of rent. Each rent invoice gets one negative `CREDIT` line for the rent it charges, capped by what is left of the advance. The security deposit is separate and is only settled at move-out.
+- **Why:** the advance was invoiced and paid but never used, so tenants were billed for those months again.
+
+### D-16 · Grace period after a lapsed paid period
+- **Decision:** when a paid period ends unpaid, the organization keeps its plan for `PLAN_GRACE_DAYS` (default 3; a subscription's own `gracePeriodEndsAt` wins) with growth and new paid features blocked, then drops to Free. Trials have no grace.
+- **Why:** nothing renews or lapses subscriptions yet, so the resolver reads the dates itself; keeping rental work running while blocking growth is the same rule as the existing GRACE status.
+
+### D-17 · RentHub team roles are enforced
+- **Decision:** a `SYSTEM_ADMIN` user holds one or more team roles (`UserAccessRole`). A role carries menus (`AccessRoleMenu`) and permissions (`AccessRolePermission` → `AccessPermission`, 21 `ADMIN_*` codes in `src/admin/access/admin-permission-codes.ts`). What a person may do is the **union** over every active, undeleted role they hold. `SUPER_ADMIN` passes every check by code (never by id), sees every menu and cannot be archived.
+- **Enforcement:** every route of `AdminController`, `AdminSettingsController` and `AdminAddonCatalogController` declares `@RequirePermission(code)` (or `@AdminSelfService()` for `GET /admin/me/access`). `AdminPermissionGuard` defaults to deny, and `admin-routes-declared.spec.ts` fails the build for an undeclared route. A team member with no role gets 403 "ask a Super Admin". Suspending or reinstating a business needs both `ADMIN_ORG_EDIT` and `ADMIN_ORG_SUSPEND`.
+- **Safety rules:** at least one active Super Admin always exists (409 `LAST_SUPER_ADMIN`, checked inside the same transaction); nobody changes their own team roles; only a Super Admin changes a Super Admin; nobody can grant Super Admin or a role holding a permission they lack; a role people hold cannot be archived (409 `ROLE_IN_USE`); Super Admin's permissions are not editable (409); role changes are audited (`user_access_roles`, `access_role_permissions`). Team roles exist only for `SYSTEM_ADMIN` users: the service refuses them for anyone else, and a team member needs at least one when created.
+- **Why:** before this, every RentHub team member had full access and the Roles/Menus screens changed nothing (D-04). Support and Finance staff need narrower access, and the audit trail needs to show who could do what.
+- **How to apply:** a new admin route needs a permission code (add it to the constants, `adminPermissionSeed` in `prisma/reference-data.ts`, and a matrix row if a launch role should hold it). The first seeded admin is made Super Admin (`grantSuperAdmin`); migration `20261228100000_team_roles` creates the tables and backfills every existing `SYSTEM_ADMIN` user to `SUPER_ADMIN`. Landlord and tenant access is unchanged: that is plan entitlements (D-05, D-12).
+- **Source:** `src/admin/access/`, `src/admin-settings/`, `prisma/reference-data.ts`; spec "RentHub team roles for staff" (approved 2026-12-28).
 

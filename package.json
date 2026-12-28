@@ -17,7 +17,7 @@
     "test:watch": "NODE_OPTIONS=--experimental-vm-modules jest --watch",
     "test:cov": "NODE_OPTIONS=--experimental-vm-modules jest --coverage",
     "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
-    "test:e2e": "npm run clean:fixtures && NODE_OPTIONS=--experimental-vm-modules jest --config ./test/jest-e2e.json",
+    "test:e2e": "npm run clean:fixtures && NODE_OPTIONS=--experimental-vm-modules jest --config ./test/jest-e2e.json --maxWorkers=3",
     "db:start": "docker-compose -f docker-compose-db.yml up -d",
     "db:stop": "docker-compose -f docker-compose-db.yml down",
     "db:dev": "tsx ./cli/db-dev-migrate.ts",
@@ -41,7 +41,9 @@
     "check:ci": "npm run check:types && npm run check:relations && npm run check:db && npm test && npm run test:e2e",
     "clean:fixtures": "tsx scripts/clean-test-fixtures.ts",
     "vercel-build": "prisma generate && nest build",
-    "db:seed:initial": "tsx prisma/seed-reference.ts",
+    "db:seed:initial-users": "tsx prisma/seed-initial-users.ts",
+    "db:plans:diff": "tsx prisma/apply-plan-catalog.ts",
+    "db:plans:apply": "tsx prisma/apply-plan-catalog.ts --apply",
     "db:seed:test-data": "tsx prisma/seed-test-data.ts"
   },
   "dependencies": {

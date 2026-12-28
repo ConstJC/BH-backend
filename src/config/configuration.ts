@@ -13,7 +13,10 @@ export default () => ({
     url: process.env.APP_URL || 'http://localhost:3002',
     frontendUrl: process.env.FRONTEND_URL || 'http://localhost:3001',
     nodeEnv: process.env.NODE_ENV || 'development',
-    planEntitlementsEnabled: process.env.PLAN_ENTITLEMENTS_ENABLED === 'true',
+    // On unless PLAN_ENTITLEMENTS_ENABLED is exactly "false" (D-12).
+    planEntitlementsEnabled: process.env.PLAN_ENTITLEMENTS_ENABLED !== 'false',
+    // Days of reduced access after a paid period lapses unpaid (default 3).
+    planGraceDays: parseInt(process.env.PLAN_GRACE_DAYS || '3', 10),
   },
   smtp: {
     host: process.env.SMTP_HOST,

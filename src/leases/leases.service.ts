@@ -1,4 +1,9 @@
 import {
+  assertAllowed,
+  propertyWhere,
+  type AllowedProperties,
+} from '../common/helpers/property-access.helper';
+import {
   BadRequestException,
   ConflictException,
   Injectable,
@@ -23,6 +28,7 @@ import {
   periodContaining,
   startOfDay,
   todayInTimezone,
+  upfrontInvoiceStart,
 } from '../common/billing/billing-period.util';
 import {
   InvoiceAssemblyService,
@@ -162,11 +168,12 @@ export class LeasesService {
     return this.findOne(lease.id);
   }
 
-  async findAll(query: ListLeasesQueryDto) {
+  async findAll(query: ListLeasesQueryDto, allowed: AllowedProperties = null) {
     const { page = 1, limit = 20 } = query;
     const skip = (page - 1) * limit;
 
     const where: Prisma.LeaseWhereInput = {
+      ...propertyWhere.lease(allowed),
       ...(query.status ? { status: query.status } : {}),
       ...(query.unitId ? { unitId: query.unitId } : {}),
       ...(query.unitSlotId ? { unitSlotId: query.unitSlotId } : {}),
@@ -260,7 +267,8 @@ export class LeasesService {
     return { data, meta };
   }
 
-  async findOne(leaseId: string) {
+  async findOne(leaseId: string, allowed: AllowedProperties = null) {
+    await assertAllowed.lease(this.prisma, allowed, leaseId);
     const lease = await this.prisma.lease.findUnique({
       where: { id: leaseId },
       include: {
@@ -502,7 +510,9 @@ export class LeasesService {
           const invoice = await tx.invoice.create({
             data: {
               leaseId,
-              periodStart: committedOn,
+              // Not on a billing anchor, or this invoice would take the slot of
+              // that cycle's rent invoice.
+              periodStart: upfrontInvoiceStart(committedOn, lease.billingDay),
               periodEnd: lease.moveInDate,
               invoiceNumber,
               issuedAt: new Date(),

@@ -169,9 +169,10 @@ describe('unit status editing (access + lease dependency)', () => {
 
   afterAll(async () => {
     if (staffUserId) {
-      await prisma.user
-        .delete({ where: { id: staffUserId } })
-        .catch(() => undefined);
+      // Raw SQL: the Prisma client refuses a hard delete of a soft-deletable
+      // model, and the old `.delete().catch(() => undefined)` swallowed that
+      // refusal, so this user was left behind on every run.
+      await prisma.$executeRaw`DELETE FROM users WHERE id = ${staffUserId}`;
     }
     if (org) await destroyOrgGraph(prisma, org);
     await app.close();

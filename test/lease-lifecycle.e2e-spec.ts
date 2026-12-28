@@ -624,9 +624,34 @@ describe('lease lifecycle (services + database)', () => {
     it('reports which contributors are registered', () => {
       expect(assembly.registeredContributors).toEqual([
         'rent',
+        'advance-rent',
         'addon-flat',
         'utility-shares',
       ]);
+    });
+  });
+
+  describe('advance rent', () => {
+    it('is applied as a credit on the first rent invoice, deposit untouched', async () => {
+      // Move-in on the 15th: November rent is prorated to 16/30 of 3300 = 1760,
+      // and the 3300 advance covers it, leaving 1540 for the next invoice.
+      const { lease } = await draftOnFreeSlot();
+      await inOrg(() =>
+        leases.commit(org.propertyGroupId, lease.id, org.userId, {}),
+      );
+      const active = await inOrg(() =>
+        leases.activate(org.propertyGroupId, lease.id, org.userId, {
+          activatedOn: '2026-11-15',
+        }),
+      );
+      const draft = active.invoices.find((i) => i.status === 'DRAFT')!;
+      const credit = draft.lines.find((l) => l.lineType === 'CREDIT');
+      expect(Number(credit?.amount)).toBe(-1760);
+      expect(credit?.sourceType).toBe('advance_rent_credit');
+      expect(Number(draft.total)).toBe(0);
+      expect(draft.lines.some((l) => l.lineType === 'SECURITY_DEPOSIT')).toBe(
+        false,
+      );
     });
   });
 
@@ -755,7 +780,9 @@ describe('lease lifecycle (services + database)', () => {
     });
 
     it('re-allocates across invoices and recomputes both', async () => {
-      const { lease } = await draftOnFreeSlot();
+      // No advance here: with one, the first rent invoice is covered by it and
+      // owes nothing, so there would be nothing to re-allocate money onto.
+      const { lease } = await draftOnFreeSlot({ advanceMonths: 0 });
       const committed = await inOrg(() =>
         leases.commit(org.propertyGroupId, lease.id, org.userId, {}),
       );

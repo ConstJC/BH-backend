@@ -6,7 +6,6 @@ import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 import { JwtStrategy } from './strategies/jwt.strategy';
 import { RefreshJwtStrategy } from './strategies/refresh-jwt.strategy';
-import { PrismaService } from '../prisma/prisma.service';
 import { MailService } from '../mail/mail.service';
 import { AUTH_CONSTANTS } from './constants/auth.constants';
 
@@ -29,13 +28,7 @@ import { AUTH_CONSTANTS } from './constants/auth.constants';
     }),
   ],
   controllers: [AuthController],
-  providers: [
-    AuthService,
-    JwtStrategy,
-    RefreshJwtStrategy,
-    PrismaService,
-    MailService,
-  ],
+  providers: [AuthService, JwtStrategy, RefreshJwtStrategy, MailService],
   exports: [AuthService, JwtModule],
 })
 export class AuthModule {}

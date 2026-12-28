@@ -1,6 +1,8 @@
 import * as bcrypt from 'bcrypt';
 import { PrismaService } from '../../src/prisma/prisma.service';
 import { runAsSystem } from '../../src/common/scope/org-scope.context';
+import { ALL_MENU_CODES } from '../../src/access-control/constants/menu-codes';
+import { ALL_PERMISSION_CODES } from '../../src/access-control/constants/permission-codes';
 
 /**
  * A real bcrypt hash, so a fixture user can actually log in. The authenticated
@@ -105,6 +107,14 @@ export function viewRowsOf(graph: OrgGraph): Record<string, string[]> {
   };
 }
 
+/**
+ * The fixture plan carries every menu and permission, so a route's own rules are
+ * what an e2e test exercises, not the plan. (Plan entitlements are on by
+ * default, and the paid-feature routes are checked whatever the flag says.)
+ */
+const ALL_FIXTURE_MENUS = ALL_MENU_CODES;
+const ALL_FIXTURE_PERMISSIONS = ALL_PERMISSION_CODES;
+
 const day = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
 
 /**
@@ -146,6 +156,21 @@ export async function createOrgGraph(
         userType: 'SYSTEM_ADMIN',
         isEmailVerified: true,
       },
+    });
+
+    // A platform admin needs a team role to use any admin route.
+    const superAdminRole = await prisma.accessRole.upsert({
+      where: { code: 'SUPER_ADMIN' },
+      update: {},
+      create: {
+        code: 'SUPER_ADMIN',
+        name: 'Super Admin',
+        isSystem: true,
+        scope: 'SYSTEM_ADMIN',
+      },
+    });
+    await prisma.userAccessRole.create({
+      data: { userId: adminUser.id, roleId: superAdminRole.id },
     });
 
     const tenantUser = await prisma.user.create({
@@ -190,13 +215,35 @@ export async function createOrgGraph(
       },
     });
 
+    for (const code of ALL_FIXTURE_PERMISSIONS) {
+      const permission = await prisma.featurePermission.upsert({
+        where: { code },
+        update: {},
+        create: { code, moduleCode: code.split('_')[0], action: 'TEST' },
+      });
+      await prisma.subscriptionPlanPermission.create({
+        data: { subscriptionPlanId: plan.id, permissionId: permission.id },
+      });
+    }
+    for (const code of ALL_FIXTURE_MENUS) {
+      const menu = await prisma.featureMenu.upsert({
+        where: { code },
+        update: {},
+        create: { code, label: code, routePattern: `/${code.toLowerCase()}` },
+      });
+      await prisma.subscriptionPlanMenu.create({
+        data: { subscriptionPlanId: plan.id, menuId: menu.id },
+      });
+    }
+
     const subscription = await prisma.subscription.create({
       data: {
         propertyGroupId: pgId,
         subscriptionPlanId: plan.id,
         status: 'ACTIVE',
         currentPeriodStart: day('2026-09-01'),
-        currentPeriodEnd: day('2026-10-01'),
+        // Far enough ahead that the grace period never ends under a test run.
+        currentPeriodEnd: day('2099-01-01'),
       },
     });
 
@@ -624,6 +671,9 @@ export async function destroyOrgGraph(prisma: PrismaService, graph: OrgGraph) {
       await prisma.$executeRaw`DELETE FROM audit_trail WHERE "propertyGroupId" = ${graph.propertyGroupId}`;
       await prisma.$executeRaw`DELETE FROM notifications WHERE "propertyGroupId" = ${graph.propertyGroupId}`;
       await prisma.$executeRaw`DELETE FROM property_groups WHERE id = ${graph.propertyGroupId}`;
+      // Events name the plan without cascading from it, and would block the
+      // delete (an admin assignment in a test writes them).
+      await prisma.$executeRaw`DELETE FROM subscription_events WHERE "fromPlanId" = ${graph.planId} OR "toPlanId" = ${graph.planId}`;
       await prisma.$executeRaw`DELETE FROM subscription_plans WHERE id = ${graph.planId}`;
       await prisma.$executeRaw`DELETE FROM users WHERE id IN (${graph.userId}, ${graph.adminUserId}, ${graph.tenantUserId})`;
     },

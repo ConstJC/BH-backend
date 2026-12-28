@@ -1,10 +1,10 @@
 import { Module } from '@nestjs/common';
-import { PrismaService } from '../prisma/prisma.service';
 import { AccessControlModule } from '../access-control/access-control.module';
 import { UtilitiesModule } from '../utilities/utilities.module';
 import { AddonFlatContributor } from '../utilities/contributors/addon-flat.contributor';
 import { UtilityShareContributor } from '../utilities/contributors/utility-share.contributor';
 import { BillingRunService } from './billing-run.service';
+import { AdvanceRentContributor } from './contributors/advance-rent.contributor';
 import { RentLineContributor } from './contributors/rent-line.contributor';
 import { InvoiceAssemblyService } from './invoice-assembly.service';
 import { InvoiceNumberService } from './invoice-number.service';
@@ -22,21 +22,23 @@ import { INVOICE_LINE_CONTRIBUTORS } from './invoice-line-contributor';
   imports: [AccessControlModule, UtilitiesModule],
   controllers: [InvoicesController],
   providers: [
-    PrismaService,
     InvoicesService,
     InvoiceAssemblyService,
     InvoiceNumberService,
     BillingRunService,
     RentLineContributor,
+    AdvanceRentContributor,
     {
       provide: INVOICE_LINE_CONTRIBUTORS,
       useFactory: (
         rent: RentLineContributor,
+        advance: AdvanceRentContributor,
         addons: AddonFlatContributor,
         utilities: UtilityShareContributor,
-      ) => [rent, addons, utilities],
+      ) => [rent, advance, addons, utilities],
       inject: [
         RentLineContributor,
+        AdvanceRentContributor,
         AddonFlatContributor,
         UtilityShareContributor,
       ],

@@ -118,6 +118,29 @@ export function periodContaining(
   };
 }
 
+/**
+ * The period start to store on the deposit-and-advance invoice written when a
+ * lease is committed.
+ *
+ * That invoice shares the invoices table, and UNIQUE(leaseId, periodStart)
+ * allows one invoice per start date. Committing on a day that is also a billing
+ * anchor would take the slot of the rent invoice for that cycle, and assembly
+ * would then skip the cycle (no rent, no add-ons). Stepping back one day cannot
+ * collide: anchors are a month apart.
+ */
+export function upfrontInvoiceStart(
+  committedOn: Date,
+  billingDay: number,
+): Date {
+  const date = startOfDay(committedOn);
+  const anchor = resolveBillingDay(
+    date.getUTCFullYear(),
+    date.getUTCMonth(),
+    billingDay,
+  );
+  return isSameDay(date, anchor) ? addDays(date, -1) : date;
+}
+
 /** The next cycle's anchor after `periodStart`. */
 export function nextPeriodStart(periodStart: Date, billingDay: number): Date {
   return resolveBillingDay(

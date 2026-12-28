@@ -1,3 +1,5 @@
+import { AllowedPropertyIds } from '../common/decorators/allowed-property-ids.decorator';
+import type { AllowedProperties } from '../common/helpers/property-access.helper';
 import { Body, Controller, Get, Param, Post, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
@@ -19,8 +21,11 @@ export class DepositsController {
   @Get('leases/:leaseId/deposit')
   @OrgRoles('OWNER', 'ADMIN', 'STAFF')
   @ApiOperation({ summary: 'Deposit ledger entries and running balance' })
-  getLedger(@Param('leaseId') leaseId: string) {
-    return this.deposits.getLedger(leaseId);
+  getLedger(
+    @Param('leaseId') leaseId: string,
+    @AllowedPropertyIds() allowed: AllowedProperties,
+  ) {
+    return this.deposits.getLedger(leaseId, allowed);
   }
 
   @Post('leases/:leaseId/deposit/entries')
@@ -64,7 +69,7 @@ export class DepositsController {
       'The worklist that makes the zero-balance close gate actionable — ' +
       'without it, a lease that cannot be closed is invisible until someone tries.',
   })
-  pending() {
-    return this.deposits.pendingSettlements();
+  pending(@AllowedPropertyIds() allowed: AllowedProperties) {
+    return this.deposits.pendingSettlements(allowed);
   }
 }

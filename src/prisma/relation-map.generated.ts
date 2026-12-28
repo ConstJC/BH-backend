@@ -18,9 +18,23 @@ export const RELATION_MAP: Record<string, Record<string, RelationInfo>> = {
       "isList": true
     }
   },
+  "AccessPermission": {
+    "rolePermissions": {
+      "target": "AccessRolePermission",
+      "isList": true
+    }
+  },
   "AccessRole": {
     "roleMenus": {
       "target": "AccessRoleMenu",
+      "isList": true
+    },
+    "rolePermissions": {
+      "target": "AccessRolePermission",
+      "isList": true
+    },
+    "userRoles": {
+      "target": "UserAccessRole",
       "isList": true
     }
   },
@@ -31,6 +45,16 @@ export const RELATION_MAP: Record<string, Record<string, RelationInfo>> = {
     },
     "menu": {
       "target": "AccessMenu",
+      "isList": false
+    }
+  },
+  "AccessRolePermission": {
+    "role": {
+      "target": "AccessRole",
+      "isList": false
+    },
+    "permission": {
+      "target": "AccessPermission",
       "isList": false
     }
   },
@@ -368,6 +392,10 @@ export const RELATION_MAP: Record<string, Record<string, RelationInfo>> = {
     "transactions": {
       "target": "PaymentTransaction",
       "isList": true
+    },
+    "refunds": {
+      "target": "PaymentRefund",
+      "isList": true
     }
   },
   "PaymentAllocation": {
@@ -384,6 +412,20 @@ export const RELATION_MAP: Record<string, Record<string, RelationInfo>> = {
       "isList": false
     },
     "allocatedByUser": {
+      "target": "User",
+      "isList": false
+    }
+  },
+  "PaymentRefund": {
+    "propertyGroup": {
+      "target": "PropertyGroup",
+      "isList": false
+    },
+    "payment": {
+      "target": "Payment",
+      "isList": false
+    },
+    "recordedByUser": {
       "target": "User",
       "isList": false
     }
@@ -411,6 +453,10 @@ export const RELATION_MAP: Record<string, Record<string, RelationInfo>> = {
       "target": "Unit",
       "isList": true
     },
+    "memberAccess": {
+      "target": "PropertyMemberAccess",
+      "isList": true
+    },
     "leases": {
       "target": "Lease",
       "isList": true
@@ -426,6 +472,14 @@ export const RELATION_MAP: Record<string, Record<string, RelationInfo>> = {
   },
   "PropertyGroup": {
     "creator": {
+      "target": "User",
+      "isList": false
+    },
+    "suspendedByUser": {
+      "target": "User",
+      "isList": false
+    },
+    "reinstatedByUser": {
       "target": "User",
       "isList": false
     },
@@ -481,6 +535,10 @@ export const RELATION_MAP: Record<string, Record<string, RelationInfo>> = {
       "target": "Payment",
       "isList": true
     },
+    "paymentRefunds": {
+      "target": "PaymentRefund",
+      "isList": true
+    },
     "paymentAllocations": {
       "target": "PaymentAllocation",
       "isList": true
@@ -515,6 +573,10 @@ export const RELATION_MAP: Record<string, Record<string, RelationInfo>> = {
     },
     "meters": {
       "target": "Meter",
+      "isList": true
+    },
+    "propertyMemberAccess": {
+      "target": "PropertyMemberAccess",
       "isList": true
     },
     "utilityAccounts": {
@@ -557,6 +619,24 @@ export const RELATION_MAP: Record<string, Record<string, RelationInfo>> = {
     },
     "role": {
       "target": "OrgRole",
+      "isList": false
+    },
+    "propertyAccess": {
+      "target": "PropertyMemberAccess",
+      "isList": true
+    }
+  },
+  "PropertyMemberAccess": {
+    "propertyGroup": {
+      "target": "PropertyGroup",
+      "isList": false
+    },
+    "member": {
+      "target": "PropertyGroupMember",
+      "isList": false
+    },
+    "property": {
+      "target": "Property",
       "isList": false
     }
   },
@@ -785,6 +865,14 @@ export const RELATION_MAP: Record<string, Record<string, RelationInfo>> = {
       "target": "PropertyGroup",
       "isList": true
     },
+    "suspendedPropertyGroups": {
+      "target": "PropertyGroup",
+      "isList": true
+    },
+    "reinstatedPropertyGroups": {
+      "target": "PropertyGroup",
+      "isList": true
+    },
     "propertyGroupMembers": {
       "target": "PropertyGroupMember",
       "isList": true
@@ -829,6 +917,10 @@ export const RELATION_MAP: Record<string, Record<string, RelationInfo>> = {
       "target": "Payment",
       "isList": true
     },
+    "recordedPaymentRefunds": {
+      "target": "PaymentRefund",
+      "isList": true
+    },
     "paymentAllocations": {
       "target": "PaymentAllocation",
       "isList": true
@@ -844,6 +936,20 @@ export const RELATION_MAP: Record<string, Record<string, RelationInfo>> = {
     "subscriptionEvents": {
       "target": "SubscriptionEvent",
       "isList": true
+    },
+    "accessRoles": {
+      "target": "UserAccessRole",
+      "isList": true
+    }
+  },
+  "UserAccessRole": {
+    "user": {
+      "target": "User",
+      "isList": false
+    },
+    "role": {
+      "target": "AccessRole",
+      "isList": false
     }
   },
   "UserAddress": {

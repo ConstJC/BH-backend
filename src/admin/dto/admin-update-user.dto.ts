@@ -1,4 +1,6 @@
 import {
+  ArrayUnique,
+  IsArray,
   IsBoolean,
   IsEmail,
   IsEnum,
@@ -38,6 +40,13 @@ export class AdminUpdateUserDto {
   @IsString()
   @MaxLength(32)
   phone?: string;
+
+  /** Replaces the person's team roles. Needs the assign-roles permission. */
+  @IsOptional()
+  @IsArray()
+  @ArrayUnique()
+  @IsString({ each: true })
+  accessRoleIds?: string[];
 
   /** Only changeable while the account is still a pending invite. */
   @IsOptional()

@@ -35,7 +35,8 @@ The ports quoted in older docs disagree (`SPEC.md` says API `:4001`, `configurat
 | `JWT_ACCESS_EXPIRES_IN` / `JWT_REFRESH_EXPIRES_IN` | `15m` / `7d` | |
 | `SMTP_*` | maildev: `localhost:1025` | UI on the maildev port |
 | `THROTTLE_TTL` / `THROTTLE_LIMIT` | `60` / `10` | `AppModule` currently hard-codes `ttl: 60000, limit: 10` and ignores these |
-| `PLAN_ENTITLEMENTS_ENABLED` | `false` | turns on `PlanAccessGuard` |
+| `PLAN_ENTITLEMENTS_ENABLED` | `true` | `false` turns `PlanAccessGuard` off (paid-feature routes stay enforced) |
+| `PLAN_GRACE_DAYS` | `3` | days of reduced access after a paid period lapses unpaid, before Free |
 
 `env.example` also contains a stray ASCII floor-plan sketch at the bottom — harmless, safe to delete.
 
@@ -135,4 +136,4 @@ Never edit an applied migration. The folder has two migrations both named `*_ini
 | `check:db` lists a missing `uq_*` | A migration dropped it — restore it in a new migration |
 | Frontend bounced to `/forbidden` | Backend returned 403 for a business rule; should be 409 |
 | e2e: "DATABASE_URL is not set" | No `.env`; `npm run db:start && npm run db:deploy` |
-| `PLAN_ACCESS_DENIED` | `PLAN_ENTITLEMENTS_ENABLED=true` and the plan lacks the menu/permission |
+| `PLAN_ACCESS_DENIED` | `PLAN_ENTITLEMENTS_ENABLED` is not `false` and the plan lacks the menu/permission |

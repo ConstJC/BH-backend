@@ -1,3 +1,5 @@
+import { AllowedPropertyIds } from '../common/decorators/allowed-property-ids.decorator';
+import type { AllowedProperties } from '../common/helpers/property-access.helper';
 import {
   Body,
   Controller,
@@ -22,6 +24,9 @@ import {
 import { memoryStorage } from 'multer';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { OrgScopeGuard } from '../common/guards/org-scope.guard';
+import { PlanAccessGuard } from '../access-control/plan-access.guard';
+import { RequirePaidFeature } from '../access-control/decorators/require-paid-feature.decorator';
+import { PERMISSION_CODES } from '../access-control/constants/permission-codes';
 import { OrgRoleGuard } from '../property-groups/guards/org-role.guard';
 import { OrgRoles } from '../property-groups/decorators/org-roles.decorator';
 import type { AppRequest } from '../common/types/app-request';
@@ -57,7 +62,7 @@ const actorOf = (request: AppRequest): Actor => ({
 @ApiTags('Utilities')
 @ApiBearerAuth('JWT-auth')
 @Controller('property-groups/:pgId')
-@UseGuards(JwtAuthGuard, OrgScopeGuard, OrgRoleGuard)
+@UseGuards(JwtAuthGuard, OrgScopeGuard, PlanAccessGuard, OrgRoleGuard)
 export class UtilitiesController {
   constructor(
     private readonly meters: MetersService,
@@ -69,12 +74,17 @@ export class UtilitiesController {
   // --- Meters and readings ---------------------------------------------------
 
   @Get('properties/:propertyId/meters')
+  @RequirePaidFeature(PERMISSION_CODES.UTILITY_READING_VIEW)
   @OrgRoles('OWNER', 'ADMIN', 'STAFF')
-  listMeters(@Param('propertyId') propertyId: string) {
-    return this.meters.list(propertyId);
+  listMeters(
+    @Param('propertyId') propertyId: string,
+    @AllowedPropertyIds() allowed: AllowedProperties,
+  ) {
+    return this.meters.list(propertyId, allowed);
   }
 
   @Post('properties/:propertyId/meters')
+  @RequirePaidFeature(PERMISSION_CODES.UTILITY_READING_RECORD)
   @OrgRoles('OWNER', 'ADMIN')
   createMeter(
     @Param('pgId') pgId: string,
@@ -86,6 +96,7 @@ export class UtilitiesController {
   }
 
   @Patch('meters/:meterId')
+  @RequirePaidFeature(PERMISSION_CODES.UTILITY_READING_RECORD)
   @OrgRoles('OWNER', 'ADMIN')
   updateMeter(
     @Param('meterId') meterId: string,
@@ -96,6 +107,7 @@ export class UtilitiesController {
   }
 
   @Post('meters/:meterId/replace')
+  @RequirePaidFeature(PERMISSION_CODES.UTILITY_READING_RECORD)
   @OrgRoles('OWNER', 'ADMIN')
   replaceMeter(
     @Param('pgId') pgId: string,
@@ -107,23 +119,36 @@ export class UtilitiesController {
   }
 
   @Get('meters/:meterId/readings')
+  @RequirePaidFeature(PERMISSION_CODES.UTILITY_READING_VIEW)
   @OrgRoles('OWNER', 'ADMIN', 'STAFF')
-  listReadings(@Param('meterId') meterId: string) {
-    return this.meters.readings(meterId);
+  listReadings(
+    @Param('meterId') meterId: string,
+    @AllowedPropertyIds() allowed: AllowedProperties,
+  ) {
+    return this.meters.readings(meterId, allowed);
   }
 
   @Post('meters/:meterId/readings')
+  @RequirePaidFeature(PERMISSION_CODES.UTILITY_READING_RECORD)
   @OrgRoles('OWNER', 'ADMIN', 'STAFF')
   addReading(
     @Param('pgId') pgId: string,
     @Param('meterId') meterId: string,
     @Req() request: AppRequest,
     @Body() dto: CreateReadingDto,
+    @AllowedPropertyIds() allowed: AllowedProperties,
   ) {
-    return this.meters.addReading(pgId, actorOf(request), meterId, dto);
+    return this.meters.addReading(
+      pgId,
+      actorOf(request),
+      meterId,
+      dto,
+      allowed,
+    );
   }
 
   @Post('readings/:readingId/void')
+  @RequirePaidFeature(PERMISSION_CODES.UTILITY_READING_RECORD)
   @OrgRoles('OWNER', 'ADMIN')
   voidReading(
     @Param('readingId') readingId: string,
@@ -134,13 +159,24 @@ export class UtilitiesController {
   }
 
   @Get('readings/worklist')
+  @RequirePaidFeature(PERMISSION_CODES.UTILITY_READING_VIEW)
   @OrgRoles('OWNER', 'ADMIN', 'STAFF')
   @ApiOperation({ summary: 'Rooms to read, by floor then room' })
-  worklist(@Param('pgId') pgId: string, @Query() query: WorklistQueryDto) {
-    return this.meters.worklist(pgId, query.propertyId, query.accountId);
+  worklist(
+    @Param('pgId') pgId: string,
+    @Query() query: WorklistQueryDto,
+    @AllowedPropertyIds() allowed: AllowedProperties,
+  ) {
+    return this.meters.worklist(
+      pgId,
+      query.propertyId,
+      query.accountId,
+      allowed,
+    );
   }
 
   @Post('utility-photos')
+  @RequirePaidFeature(PERMISSION_CODES.UTILITY_READING_RECORD)
   @OrgRoles('OWNER', 'ADMIN', 'STAFF')
   @ApiConsumes('multipart/form-data')
   @UseInterceptors(
@@ -160,8 +196,11 @@ export class UtilitiesController {
 
   @Get('properties/:propertyId/utility-accounts')
   @OrgRoles('OWNER', 'ADMIN', 'STAFF')
-  listAccounts(@Param('propertyId') propertyId: string) {
-    return this.accounts.list(propertyId);
+  listAccounts(
+    @Param('propertyId') propertyId: string,
+    @AllowedPropertyIds() allowed: AllowedProperties,
+  ) {
+    return this.accounts.list(propertyId, allowed);
   }
 
   @Post('properties/:propertyId/utility-accounts')
@@ -187,8 +226,11 @@ export class UtilitiesController {
 
   @Get('utility-accounts/:accountId/members')
   @OrgRoles('OWNER', 'ADMIN', 'STAFF')
-  listMembers(@Param('accountId') accountId: string) {
-    return this.accounts.members(accountId);
+  listMembers(
+    @Param('accountId') accountId: string,
+    @AllowedPropertyIds() allowed: AllowedProperties,
+  ) {
+    return this.accounts.members(accountId, allowed);
   }
 
   @Put('utility-accounts/:accountId/members')
@@ -206,8 +248,11 @@ export class UtilitiesController {
 
   @Get('utility-accounts/:accountId/runs')
   @OrgRoles('OWNER', 'ADMIN', 'STAFF')
-  listRuns(@Param('accountId') accountId: string) {
-    return this.runs.list(accountId);
+  listRuns(
+    @Param('accountId') accountId: string,
+    @AllowedPropertyIds() allowed: AllowedProperties,
+  ) {
+    return this.runs.list(accountId, allowed);
   }
 
   @Post('utility-accounts/:accountId/runs')
@@ -223,8 +268,11 @@ export class UtilitiesController {
 
   @Get('allocation-runs/:runId')
   @OrgRoles('OWNER', 'ADMIN', 'STAFF')
-  findRun(@Param('runId') runId: string) {
-    return this.runs.findOne(runId);
+  findRun(
+    @Param('runId') runId: string,
+    @AllowedPropertyIds() allowed: AllowedProperties,
+  ) {
+    return this.runs.findOne(runId, allowed);
   }
 
   @Post('allocation-runs/:runId/finalize')
@@ -247,8 +295,11 @@ export class UtilitiesController {
 
   @Get('leases/:leaseId/occupant-counts')
   @OrgRoles('OWNER', 'ADMIN', 'STAFF')
-  listOccupants(@Param('leaseId') leaseId: string) {
-    return this.assignments.occupantCounts(leaseId);
+  listOccupants(
+    @Param('leaseId') leaseId: string,
+    @AllowedPropertyIds() allowed: AllowedProperties,
+  ) {
+    return this.assignments.occupantCounts(leaseId, allowed);
   }
 
   @Post('leases/:leaseId/occupant-counts')
@@ -269,8 +320,11 @@ export class UtilitiesController {
 
   @Get('units/:unitId/addons')
   @OrgRoles('OWNER', 'ADMIN', 'STAFF')
-  listUnitAddons(@Param('unitId') unitId: string) {
-    return this.assignments.unitAddons(unitId);
+  listUnitAddons(
+    @Param('unitId') unitId: string,
+    @AllowedPropertyIds() allowed: AllowedProperties,
+  ) {
+    return this.assignments.unitAddons(unitId, allowed);
   }
 
   @Post('units/:unitId/addons')

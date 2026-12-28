@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import type { Request } from 'express';
 import { PrismaService } from '../prisma/prisma.service';
 import type { AppRequest } from '../common/types/app-request';
+import { resolveEntitlements } from '../common/entitlements/entitlement-resolver';
 
 interface AccessCacheEntry {
   expiresAt: number;
@@ -27,30 +28,15 @@ export class AccessControlService {
   constructor(private readonly prisma: PrismaService) {}
 
   async getAccessContext(propertyGroupId: string): Promise<AccessContext> {
-    const subscription = await this.prisma.subscription.findFirst({
-      where: {
-        propertyGroupId,
-        // A trial is a working subscription, so it gets the plan's access.
-        status: { in: ['ACTIVE', 'TRIALING'] },
-        deletedAt: null,
-      },
-      select: {
-        subscriptionPlan: {
-          select: {
-            id: true,
-            planName: true,
-            accessPolicyVersion: true,
-          },
-        },
-      },
-    });
-
-    if (!subscription?.subscriptionPlan) {
+    // Same resolver as the limit helper: trial, paid, nonpayment states keep
+    // their plan's menus, and a canceled or expired organization gets Free.
+    const { plan } = await resolveEntitlements(this.prisma, propertyGroupId);
+    if (!plan) {
       throw new Error('Active subscription plan not found');
     }
-
-    const plan = subscription.subscriptionPlan;
-    const cacheKey = `${propertyGroupId}:${plan.accessPolicyVersion}`;
+    // The plan id is part of the key: with the resolver a canceled organization
+    // falls back to Free, and two plans can share a policy version number.
+    const cacheKey = `${propertyGroupId}:${plan.id}:${plan.accessPolicyVersion}`;
     const now = Date.now();
     const cached = this.cache.get(cacheKey);
     if (cached && cached.expiresAt > now) {

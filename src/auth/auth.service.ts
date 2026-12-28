@@ -29,6 +29,8 @@ import {
   JwtPayload,
 } from './types';
 import { AUTH_CONSTANTS } from './constants/auth.constants';
+import { runAsSystem } from '../common/scope/org-scope.context';
+import { acceptInvitationsAfterSetup } from '../common/helpers/member-invitation.helper';
 
 function hashRefreshToken(token: string): string {
   return crypto.createHash('sha256').update(token).digest('hex');
@@ -318,6 +320,18 @@ export class AuthService {
     });
 
     await this.prisma.refreshToken.deleteMany({ where: { userId: user.id } });
+
+    // A person invited to an organization has no account until they set a
+    // password from the invite link. Doing so proves they own the mailbox, so
+    // it also accepts their pending invitations. An ordinary password reset
+    // (the account was already active) must not silently accept anything.
+    if (!user.isActive) {
+      await runAsSystem(
+        'accepting invitations after invite password setup',
+        () => acceptInvitationsAfterSetup(this.prisma, user.id),
+      );
+    }
+
     await this.mailService.sendPasswordChanged(user.email, user.firstName);
 
     return { message: 'Password reset successfully' };

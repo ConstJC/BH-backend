@@ -11,6 +11,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { runAsSystem, setCurrentScope } from '../scope/org-scope.context';
 import { SYSTEM_SCOPE_KEY } from '../scope/system-scope.decorator';
 import type { AppRequest } from '../types/app-request';
+import { resolveAllowedPropertyIds } from '../helpers/property-access.helper';
 
 /**
  * Resolves :pgId once, for every request, and establishes the organization
@@ -85,6 +86,11 @@ export class OrgScopeGuard implements CanActivate {
 
     setCurrentScope({ kind: 'org', propertyGroupId: pgId });
     request.orgMember = member;
+    // Resolved here, once, so no route has to remember to look it up.
+    request.allowedPropertyIds = await resolveAllowedPropertyIds(
+      this.prisma,
+      member,
+    );
     request.propertyGroupId = pgId;
     return true;
   }
