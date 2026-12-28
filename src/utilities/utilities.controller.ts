@@ -3,6 +3,7 @@ import type { AllowedProperties } from '../common/helpers/property-access.helper
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Param,
   Patch,
@@ -34,7 +35,9 @@ import { MetersService, type Actor } from './meters.service';
 import { AccountsService } from './accounts.service';
 import { RunsService } from './runs.service';
 import { AssignmentsService } from './assignments.service';
+import { UtilitySetupService } from './setup.service';
 import {
+  BatchReadingsDto,
   ComputeRunDto,
   CreateAccountDto,
   CreateMeterDto,
@@ -44,6 +47,7 @@ import {
   ReplaceMeterDto,
   SetMembersDto,
   SetOccupantCountDto,
+  SetupUtilitiesDto,
   UpdateAccountDto,
   UpdateMeterDto,
   VoidDto,
@@ -69,6 +73,7 @@ export class UtilitiesController {
     private readonly accounts: AccountsService,
     private readonly runs: RunsService,
     private readonly assignments: AssignmentsService,
+    private readonly setup: UtilitySetupService,
   ) {}
 
   // --- Meters and readings ---------------------------------------------------
@@ -142,6 +147,46 @@ export class UtilitiesController {
       pgId,
       actorOf(request),
       meterId,
+      dto,
+      allowed,
+    );
+  }
+
+  @Post('properties/:propertyId/utility-setup')
+  @RequirePaidFeature(PERMISSION_CODES.UTILITY_READING_RECORD)
+  @OrgRoles('OWNER', 'ADMIN')
+  @ApiOperation({
+    summary:
+      'Set up water and electricity in one go: accounts, room meters with their starting readings, and the rooms that are billed. All or nothing.',
+  })
+  setupUtilities(
+    @Param('pgId') pgId: string,
+    @Param('propertyId') propertyId: string,
+    @Req() request: AppRequest,
+    @Body() dto: SetupUtilitiesDto,
+    @AllowedPropertyIds() allowed: AllowedProperties,
+  ) {
+    return this.setup.setup(pgId, actorOf(request), propertyId, dto, allowed);
+  }
+
+  @Post('properties/:propertyId/readings/batch')
+  @RequirePaidFeature(PERMISSION_CODES.UTILITY_READING_RECORD)
+  @OrgRoles('OWNER', 'ADMIN', 'STAFF')
+  @ApiOperation({
+    summary:
+      'Save a table of readings taken on one date. Each row succeeds or fails on its own; charges are then refreshed and, where safe, finalized.',
+  })
+  recordReadings(
+    @Param('pgId') pgId: string,
+    @Param('propertyId') propertyId: string,
+    @Req() request: AppRequest,
+    @Body() dto: BatchReadingsDto,
+    @AllowedPropertyIds() allowed: AllowedProperties,
+  ) {
+    return this.setup.recordBatch(
+      pgId,
+      actorOf(request),
+      propertyId,
       dto,
       allowed,
     );
@@ -222,6 +267,15 @@ export class UtilitiesController {
     @Body() dto: UpdateAccountDto,
   ) {
     return this.accounts.update(accountId, actorOf(request), dto);
+  }
+
+  @Delete('utility-accounts/:accountId')
+  @OrgRoles('OWNER', 'ADMIN')
+  removeAccount(
+    @Param('accountId') accountId: string,
+    @Req() request: AppRequest,
+  ) {
+    return this.accounts.remove(accountId, actorOf(request));
   }
 
   @Get('utility-accounts/:accountId/members')

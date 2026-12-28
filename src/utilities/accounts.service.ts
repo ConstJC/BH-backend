@@ -10,7 +10,11 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
-import { AuditAction, CostSplitMode } from '../generated/prisma/client';
+import {
+  AllocationRunStatus,
+  AuditAction,
+  CostSplitMode,
+} from '../generated/prisma/client';
 import { createAuditTrail } from '../common/helpers/audit.helper';
 import { staleVersion, type Actor } from './meters.service';
 import { addDays, parseDay } from './utility-dates';
@@ -89,6 +93,36 @@ export class AccountsService {
       newValues: updated as never,
     });
     return updated;
+  }
+
+  /**
+   * Soft delete. Draft charges go with it and its rooms are freed; finalized
+   * runs, and the invoice lines they produced, are kept.
+   */
+  async remove(accountId: string, actor: Actor) {
+    const account = await this.require(accountId);
+    const deletedAt = new Date();
+    await this.prisma.$transaction(async (tx) => {
+      await tx.allocationRun.updateMany({
+        where: { accountId, status: AllocationRunStatus.DRAFT },
+        data: { deletedAt },
+      });
+      await tx.utilityAccountMember.updateMany({
+        where: { accountId, effectiveUntil: null },
+        data: { deletedAt },
+      });
+      await tx.utilityAccount.update({
+        where: { id: accountId },
+        data: { deletedAt, isActive: false },
+      });
+      await createAuditTrail(tx as never, {
+        userId: actor.userId,
+        action: AuditAction.DELETE,
+        tableName: 'utility_accounts',
+        recordId: accountId,
+        oldValues: account as never,
+      });
+    });
   }
 
   async members(accountId: string, allowed: AllowedProperties = null) {

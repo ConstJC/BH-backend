@@ -35,6 +35,24 @@ import { addDays, isoDay, parseDay } from './utility-dates';
 
 type Tx = Prisma.TransactionClient;
 
+export type SettleResult = {
+  accountId: string;
+  name: string;
+  /**
+   * FINALIZED: billed to tenants' next invoices. REVIEW: has warnings or waits
+   * for an owner. INCOMPLETE: some rooms are not read yet. RATE_NEEDED: no rate
+   * set. NOTHING_TO_CHARGE: no unbilled readings.
+   */
+  status:
+    | 'FINALIZED'
+    | 'REVIEW'
+    | 'INCOMPLETE'
+    | 'RATE_NEEDED'
+    | 'NOTHING_TO_CHARGE'
+    | 'ERROR';
+  runId?: string;
+};
+
 type Resolved = {
   input: AllocationInput;
   alerts: RunAlert[];
@@ -362,6 +380,71 @@ export class RunsService {
     return report;
   }
 
+  /**
+   * Called after readings are saved: refreshes the draft charges for the
+   * utilities that were read, and finalizes a run by itself when the account's
+   * auto-finalize is on and nothing needs a look. A run that is still missing a
+   * room's reading stays a draft, so a half-read month is never billed early.
+   * Finalized by the system (no user), the same as the billing run does.
+   */
+  async settleAfterReadings(
+    pgId: string,
+    propertyId: string,
+    addonCatalogIds: string[],
+  ): Promise<SettleResult[]> {
+    const accounts = await this.prisma.utilityAccount.findMany({
+      where: {
+        propertyId,
+        isActive: true,
+        addonCatalogId: { in: addonCatalogIds },
+      },
+      orderBy: { name: 'asc' },
+    });
+
+    const results: SettleResult[] = [];
+    for (const account of accounts) {
+      const base = { accountId: account.id, name: account.name };
+      try {
+        const run = await this.compute(pgId, account.id);
+        if (!run) {
+          results.push({ ...base, status: 'NOTHING_TO_CHARGE' });
+          continue;
+        }
+        const alerts = run.alerts as unknown as RunAlert[];
+        const warned = alerts.some((alert) => alert.severity !== 'INFO');
+        const incomplete = alerts.some(
+          (alert) => alert.code === 'READING_NEEDED',
+        );
+        if (warned) {
+          results.push({ ...base, status: 'REVIEW', runId: run.id });
+        } else if (incomplete) {
+          results.push({ ...base, status: 'INCOMPLETE', runId: run.id });
+        } else if (account.autoFinalize) {
+          await this.finalize(pgId, run.id, null);
+          results.push({ ...base, status: 'FINALIZED', runId: run.id });
+        } else {
+          results.push({ ...base, status: 'REVIEW', runId: run.id });
+        }
+      } catch (error) {
+        const code = (
+          error instanceof UnprocessableEntityException
+            ? (error.getResponse() as { code?: string })
+            : {}
+        ).code;
+        if (code === 'RATE_NEEDED') {
+          results.push({ ...base, status: 'RATE_NEEDED' });
+          continue;
+        }
+        this.logger.error(
+          `Utility account ${account.id} could not be settled`,
+          error as Error,
+        );
+        results.push({ ...base, status: 'ERROR' });
+      }
+    }
+    return results;
+  }
+
   private async notifyReview(pgId: string, accountName: string) {
     const managers = await this.prisma.propertyGroupMember.findMany({
       where: {
@@ -390,10 +473,16 @@ export class RunsService {
     account: Awaited<ReturnType<RunsService['requireAccount']>>,
     upTo: Date,
   ): Promise<Resolved> {
-    if (account.pricingMode !== 'TARIFF' || !account.tariffRate) {
+    if (account.pricingMode !== 'TARIFF') {
       throw new UnprocessableEntityException(
         'Only fixed-rate accounts can be computed',
       );
+    }
+    if (!account.tariffRate) {
+      throw new UnprocessableEntityException({
+        code: 'RATE_NEEDED',
+        message: `Set the rate for ${account.name} before computing its charges`,
+      });
     }
 
     const members = await tx.utilityAccountMember.findMany({

@@ -148,11 +148,13 @@ Roles: **O**wner, **A**dmin, **S**taff.
 | GET · POST | `/properties/:propertyId/meters` | read O A S · write O A |
 | PATCH · POST | `/meters/:meterId` · `/meters/:meterId/replace` | O A |
 | GET · POST | `/meters/:meterId/readings` | O A S (STAFF must attach a photo) |
+| POST | `/properties/:propertyId/utility-setup` | O A |
+| POST | `/properties/:propertyId/readings/batch` | O A S (STAFF must attach a photo per row) |
 | POST | `/readings/:readingId/void` | O A |
 | GET | `/readings/worklist?propertyId=&accountId=` | O A S |
 | POST | `/utility-photos` (multipart `photo`, ≤ 8 MB) | O A S |
 | GET · POST | `/properties/:propertyId/utility-accounts` | read O A S · write O A |
-| PATCH | `/utility-accounts/:accountId` | O A |
+| PATCH · DELETE | `/utility-accounts/:accountId` | O A · DELETE drops drafts and room links, keeps finalized runs |
 | GET · PUT | `/utility-accounts/:accountId/members` | read O A S · write O A |
 | GET · POST | `/utility-accounts/:accountId/runs` | read O A S · compute O A |
 | GET | `/allocation-runs/:runId` | O A S |
@@ -161,6 +163,10 @@ Roles: **O**wner, **A**dmin, **S**taff.
 | GET · POST | `/leases/:leaseId/occupant-counts` | read O A S · write O A |
 | GET · POST | `/units/:unitId/addons` | read O A S · write O A |
 | POST | `/unit-addons/:unitAddonId/end` | O A |
+
+**One-call setup** (`POST .../utility-setup`, paid feature `UTILITY_READING_RECORD`): body `{ installedAt, utilities: [{ addonCatalogId, tariffRate?, autoFinalize?, rooms: [{ unitId, initialReading }] }] }`. In one transaction it reuses the property's account for each utility or creates it (`autoFinalize` defaults to **true**; omit `tariffRate` to enter the rate from the provider's bill each month), creates a submeter with its INITIAL reading for every listed room that has no live meter, and adds those rooms to the account as `METERED` (`PER_OCCUPIED_SLOT`) from `installedAt`. A bad row saves nothing. A room already billed by another account for the same utility answers 409 `UNIT_IN_OTHER_ACCOUNT`. Returns `{ utilities: [{ addonCatalogId, accountId, accountCreated, metersCreated, roomsBilled }] }`.
+
+**Batch readings** (`POST .../readings/batch`): body `{ readingDate, readings: [{ meterId, currentReading, photoKey? }] }`. Each row follows the single-reading rules (date after the last reading, not below it, staff photo) and succeeds or fails alone. Response `{ readings, charges }`: `readings[]` is `{ ok: true, meterId, addonCatalogId, readingId, usage, highUsage }` or `{ ok: false, meterId, code, message }`; `highUsage` means more than double the average of the meter's last three regular readings (saved, not blocked). Afterwards the charges of every utility that was read are recomputed (`RunsService.settleAfterReadings`): `charges[]` is `{ accountId, name, status, runId? }` with `FINALIZED` (clean, every room read, account `autoFinalize` on; finalized by the system), `REVIEW` (warnings, or auto-finalize off), `INCOMPLETE` (a room still has no new reading), `RATE_NEEDED`, `NOTHING_TO_CHARGE` or `ERROR`. `GET /readings/worklist` rows now carry `recentUsageAverage`. `POST /utility-accounts` no longer requires `tariffRate`; computing an account with no rate answers 422 `RATE_NEEDED`.
 
 `GET /api/files?key=&exp=&sig=` is public: the 15-minute signature is the authorization (local storage driver only).
 

@@ -29,7 +29,7 @@
 
 | Area | What exists | What's missing |
 |---|---|---|
-| Utilities | fixed-rate submeter billing | provider bills, shared-meter residuals, estimates, cash collection (U3+); shares for departed tenants are flagged but **not** deducted from the deposit automatically |
+| Utilities | fixed-rate submeter billing; one-call setup, batch readings with automatic compute/finalize and the Read/Check/Bill page (D-18, written 2026-12-28, not run against a database or browser) | provider bills, shared-meter residuals, estimates, cash collection (U3+); shares for departed tenants are flagged but **not** deducted from the deposit automatically |
 | Notifications | rows written on billing/payment/deposit events | no delivery worker (channels EMAIL/SMS/PUSH are modelled, not sent) |
 | Mail | Nodemailer SMTP, direct send | spec says queued; not queued |
 | Uploads | meter photos use `StorageService`; property images are Multer to local `uploads/` | move property images to object storage |

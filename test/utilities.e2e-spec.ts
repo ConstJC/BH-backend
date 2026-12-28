@@ -311,6 +311,18 @@ describe('utility metering (services + database)', () => {
     expect(again?.tenantBilledAmount.toString()).toBe('240');
   });
 
+  it('removes an account with its draft and keeps finalized history', async () => {
+    await inOrg(() => accounts.remove(accountId, owner()));
+
+    const left = await inOrg(() => accounts.list(org.propertyId));
+    expect(left.map((a) => a.id)).not.toContain(accountId);
+    const history = await inOrg(() =>
+      prisma.allocationRun.findMany({ where: { accountId } }),
+    );
+    expect(history.length).toBeGreaterThan(0);
+    expect(history.every((run) => run.status !== 'DRAFT')).toBe(true);
+  });
+
   it('stores a photo privately and serves it only by signed link', async () => {
     const http = () => request(app.getHttpServer());
     const login = await http()

@@ -7,6 +7,7 @@ import { AddonFlatContributor } from './contributors/addon-flat.contributor';
 import { UtilityShareContributor } from './contributors/utility-share.contributor';
 import { MetersService } from './meters.service';
 import { RunsService } from './runs.service';
+import { UtilitySetupService } from './setup.service';
 import { UtilitiesController } from './utilities.controller';
 
 @Module({
@@ -17,6 +18,7 @@ import { UtilitiesController } from './utilities.controller';
     AccountsService,
     RunsService,
     AssignmentsService,
+    UtilitySetupService,
     AddonFlatContributor,
     UtilityShareContributor,
   ],

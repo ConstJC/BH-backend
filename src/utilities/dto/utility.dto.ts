@@ -1,6 +1,7 @@
 import { Type } from 'class-transformer';
 import {
   ArrayMaxSize,
+  ArrayMinSize,
   IsArray,
   IsBoolean,
   IsEnum,
@@ -77,7 +78,8 @@ export class CreateAccountDto {
   @IsString() @IsNotEmpty() @MaxLength(80) name!: string;
   /** Only TARIFF until provider bills are built (U3). */
   @IsOptional() @IsIn(['TARIFF']) pricingMode?: 'TARIFF';
-  @Matches(QUANTITY) tariffRate!: string;
+  /** Left out when the rate is entered from the provider's bill each month. */
+  @IsOptional() @Matches(QUANTITY) tariffRate?: string;
   @IsOptional()
   @IsIn(['DEPOSIT_DEDUCTION', 'OWNER_ABSORBS'])
   departedSharePolicy?: 'DEPOSIT_DEDUCTION' | 'OWNER_ABSORBS';
@@ -136,4 +138,50 @@ export class CreateUnitAddonDto {
 
 export class EndUnitAddonDto {
   @Matches(DATE) effectiveUntil!: string;
+}
+
+/** One room of the setup grid: a starting reading means the room has a meter. */
+export class SetupRoomDto {
+  @IsString() @IsNotEmpty() unitId!: string;
+  @Matches(QUANTITY) initialReading!: string;
+}
+
+export class SetupUtilityDto {
+  @IsString() @IsNotEmpty() addonCatalogId!: string;
+  /** Omit to enter the rate each month from the provider's bill. */
+  @IsOptional() @Matches(QUANTITY) tariffRate?: string;
+  /** Defaults to on: clean runs finalize themselves. */
+  @IsOptional() @IsBoolean() autoFinalize?: boolean;
+  @IsArray()
+  @ArrayMaxSize(500)
+  @ValidateNested({ each: true })
+  @Type(() => SetupRoomDto)
+  rooms!: SetupRoomDto[];
+}
+
+/** The whole "set up water and electricity" grid, saved in one call. */
+export class SetupUtilitiesDto {
+  @Matches(DATE) installedAt!: string;
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(10)
+  @ValidateNested({ each: true })
+  @Type(() => SetupUtilityDto)
+  utilities!: SetupUtilityDto[];
+}
+
+export class BatchReadingItemDto {
+  @IsString() @IsNotEmpty() meterId!: string;
+  @Matches(QUANTITY) currentReading!: string;
+  @IsOptional() @IsString() photoKey?: string;
+}
+
+export class BatchReadingsDto {
+  @Matches(DATE) readingDate!: string;
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(500)
+  @ValidateNested({ each: true })
+  @Type(() => BatchReadingItemDto)
+  readings!: BatchReadingItemDto[];
 }
