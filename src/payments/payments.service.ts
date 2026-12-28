@@ -1,4 +1,9 @@
 import {
+  assertAllowed,
+  leaseIdFilter,
+  type AllowedProperties,
+} from '../common/helpers/property-access.helper';
+import {
   ConflictException,
   Injectable,
   NotFoundException,
@@ -41,14 +46,18 @@ import type { ListPaymentsQueryDto } from './dto/list-payments-query.dto';
 export class PaymentsService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async findAll(query: ListPaymentsQueryDto) {
+  async findAll(
+    query: ListPaymentsQueryDto,
+    allowed: AllowedProperties = null,
+  ) {
     const { page = 1, limit = 20 } = query;
     const skip = (page - 1) * limit;
+    const leaseId = await leaseIdFilter(this.prisma, allowed, query.leaseId);
 
     const where: Prisma.PaymentWhereInput = {
       ...(query.status ? { status: query.status } : {}),
       ...(query.method ? { method: query.method } : {}),
-      ...(query.leaseId ? { leaseId: query.leaseId } : {}),
+      ...(leaseId !== undefined ? { leaseId } : {}),
       ...(query.receivedFrom || query.receivedTo
         ? {
             receivedAt: {
@@ -61,7 +70,7 @@ export class PaymentsService {
         : {}),
     };
 
-    const [total, payments, confirmed] = await Promise.all([
+    const [total, payments, confirmed, confirmedRefunds] = await Promise.all([
       this.prisma.payment.count({ where }),
       this.prisma.payment.findMany({
         where,
@@ -93,20 +102,31 @@ export class PaymentsService {
               },
             },
           },
+          refunds: { select: { amount: true } },
         },
       }),
       this.prisma.payment.aggregate({
         where: { ...where, status: PaymentStatus.CONFIRMED },
         _sum: { amount: true },
       }),
+      // A confirmed payment that was partly refunded counts for what it kept.
+      this.prisma.paymentRefund.aggregate({
+        where: { payment: { ...where, status: PaymentStatus.CONFIRMED } },
+        _sum: { amount: true },
+      }),
     ]);
 
     const data = payments.map((payment) => {
+      const { refunds, ...rest } = payment;
       const allocated = add(...payment.allocations.map((a) => a.amount));
+      const refunded = add(...refunds.map((r) => r.amount));
       return {
-        ...payment,
+        ...rest,
         allocatedAmount: Number(allocated),
-        unallocatedAmount: Number(subtract(payment.amount, allocated)),
+        refundedAmount: Number(refunded),
+        unallocatedAmount: Number(
+          subtract(subtract(payment.amount, refunded), allocated),
+        ),
       };
     });
 
@@ -114,13 +134,21 @@ export class PaymentsService {
       page,
       limit,
       total,
-      totals: { confirmedReceived: Number(confirmed._sum.amount ?? 0) },
+      totals: {
+        confirmedReceived: Number(
+          subtract(
+            confirmed._sum.amount ?? 0,
+            confirmedRefunds._sum.amount ?? 0,
+          ),
+        ),
+      },
     };
 
     return { data, meta };
   }
 
-  async findOne(paymentId: string) {
+  async findOne(paymentId: string, allowed: AllowedProperties = null) {
+    await assertAllowed.payment(this.prisma, allowed, paymentId);
     const payment = await this.prisma.payment.findUnique({
       where: { id: paymentId },
       include: {
@@ -154,6 +182,7 @@ export class PaymentsService {
           },
         },
         transactions: { orderBy: { createdAt: 'desc' } },
+        refunds: { orderBy: { refundedAt: 'desc' } },
         recordedByUser: {
           select: { id: true, firstName: true, lastName: true },
         },
@@ -168,10 +197,18 @@ export class PaymentsService {
     }
 
     const allocated = add(...payment.allocations.map((a) => a.amount));
+    const refunded = add(...payment.refunds.map((r) => r.amount));
     return {
       ...payment,
       allocatedAmount: Number(allocated),
-      unallocatedAmount: Number(subtract(payment.amount, allocated)),
+      refundedAmount: Number(refunded),
+      refundableAmount:
+        payment.status === PaymentStatus.CONFIRMED
+          ? Number(subtract(payment.amount, refunded))
+          : 0,
+      unallocatedAmount: Number(
+        subtract(subtract(payment.amount, refunded), allocated),
+      ),
     };
   }
 
@@ -187,7 +224,11 @@ export class PaymentsService {
     userId: string,
     dto: RecordPaymentDto,
     idempotencyKey?: string,
+    allowed: AllowedProperties = null,
   ) {
+    // Before the idempotent replay below, so a retry cannot reveal a payment
+    // on a property the member cannot reach.
+    await assertAllowed.lease(this.prisma, allowed, dto.leaseId);
     if (idempotencyKey) {
       const existing = await this.prisma.payment.findFirst({
         where: { idempotencyKey },
@@ -305,7 +346,13 @@ export class PaymentsService {
    * Approves a tenant-submitted proof: PENDING_REVIEW → CONFIRMED, then
    * allocates. The money only counts once a human has accepted the proof.
    */
-  async confirm(pgId: string, paymentId: string, userId: string) {
+  async confirm(
+    pgId: string,
+    paymentId: string,
+    userId: string,
+    allowed: AllowedProperties = null,
+  ) {
+    await assertAllowed.payment(this.prisma, allowed, paymentId);
     const payment = await this.requirePayment(paymentId);
 
     if (payment.status !== PaymentStatus.PENDING_REVIEW) {
@@ -348,7 +395,13 @@ export class PaymentsService {
   }
 
   /** Rejects a submitted proof, with a reason the tenant is told. */
-  async reject(paymentId: string, userId: string, dto: RejectPaymentDto) {
+  async reject(
+    paymentId: string,
+    userId: string,
+    dto: RejectPaymentDto,
+    allowed: AllowedProperties = null,
+  ) {
+    await assertAllowed.payment(this.prisma, allowed, paymentId);
     const payment = await this.requirePayment(paymentId);
 
     if (payment.status !== PaymentStatus.PENDING_REVIEW) {
@@ -435,6 +488,11 @@ export class PaymentsService {
         where: { paymentId },
         select: { id: true, invoiceId: true },
       });
+      // Only what is left after refunds can settle invoices.
+      const refunded = await tx.paymentRefund.aggregate({
+        where: { paymentId },
+        _sum: { amount: true },
+      });
 
       // Clear first, so the over-allocation trigger evaluates the new plan on
       // its own rather than the sum of old and new.
@@ -445,7 +503,7 @@ export class PaymentsService {
 
       const problem = await validatePlan(tx, {
         leaseId: payment.leaseId,
-        available: money(payment.amount),
+        available: money(payment.amount.minus(refunded._sum.amount ?? 0)),
         plan,
       });
       if (problem) {
@@ -489,12 +547,17 @@ export class PaymentsService {
   }
 
   /**
-   * Refunds a payment: reverses its allocations and marks it REFUNDED.
+   * Refunds a payment, in full or in part, and records each refund.
    *
-   * The outbound money path v2.1 had no way to express — with a payment row
-   * doubling as the bill, money could only ever flow one way. Reversing the
-   * allocations is what puts the balance back on the invoices, so the debt is
-   * owed again rather than the refund silently forgiving it.
+   * Every refund is an append-only `PaymentRefund` row, so a payment can be
+   * refunded in several steps, never beyond what it captured (the database
+   * checks that too). Refunding takes money back, so the part of the payment
+   * that was settling invoices and is no longer covered goes back onto them:
+   * allocations are unwound newest first, the last one possibly only in part, so
+   * the debt is owed again rather than silently forgiven.
+   *
+   * The payment turns REFUNDED once nothing is left; before that it stays
+   * CONFIRMED with a smaller net amount.
    */
   async refund(paymentId: string, userId: string, dto: RefundPaymentDto) {
     const payment = await this.requirePayment(paymentId);
@@ -507,28 +570,97 @@ export class PaymentsService {
     }
 
     await this.prisma.$transaction(async (tx) => {
+      const refunded = await tx.paymentRefund.aggregate({
+        where: { paymentId },
+        _sum: { amount: true },
+      });
+      const remaining = payment.amount.minus(refunded._sum.amount ?? 0);
+      if (remaining.lte(0)) {
+        throw new ConflictException({
+          code: 'PAYMENT_NOT_REFUNDABLE',
+          message: 'This payment has already been refunded in full.',
+        });
+      }
+
+      const amount = dto.amount === undefined ? remaining : money(dto.amount);
+      if (amount.gt(remaining)) {
+        throw new ConflictException({
+          code: 'REFUND_EXCEEDS_PAYMENT',
+          message: `Only ${remaining.toFixed(2)} of this payment is left to refund.`,
+          details: { refundable: remaining.toFixed(2) },
+        });
+      }
+      const netAfter = remaining.minus(amount);
+
+      // Take the refunded share off the invoices first: the database refuses a
+      // refund while more is still allocated than the payment would keep.
       const allocations = await tx.paymentAllocation.findMany({
         where: { paymentId },
+        orderBy: [{ allocatedAt: 'desc' }, { createdAt: 'desc' }],
         select: { id: true, invoiceId: true, amount: true },
       });
+      const allocated = add(...allocations.map((a) => a.amount));
+      let toReverse = allocated.minus(netAfter);
+      const reversed: { invoiceId: string; amount: string; kept: string }[] =
+        [];
+      for (const allocation of allocations) {
+        if (toReverse.lte(0)) break;
+        if (allocation.amount.lte(toReverse)) {
+          await tx.paymentAllocation.updateMany({
+            where: { id: allocation.id },
+            data: { deletedAt: new Date() },
+          });
+          reversed.push({
+            invoiceId: allocation.invoiceId,
+            amount: allocation.amount.toString(),
+            kept: '0',
+          });
+          toReverse = toReverse.minus(allocation.amount);
+        } else {
+          const kept = allocation.amount.minus(toReverse);
+          await tx.paymentAllocation.updateMany({
+            where: { id: allocation.id },
+            data: { amount: kept },
+          });
+          reversed.push({
+            invoiceId: allocation.invoiceId,
+            amount: toReverse.toString(),
+            kept: kept.toString(),
+          });
+          toReverse = money(0);
+        }
+      }
 
-      await tx.paymentAllocation.updateMany({
-        where: { paymentId },
-        data: { deletedAt: new Date() },
-      });
-
-      await tx.payment.update({
-        where: { id: paymentId, version: payment.version },
+      const record = await tx.paymentRefund.create({
         data: {
-          status: PaymentStatus.REFUNDED,
-          rejectionReason: dto.reason,
-          version: { increment: 1 },
+          propertyGroupId: payment.propertyGroupId,
+          paymentId,
+          amount,
+          currencyCode: payment.currencyCode,
+          method: dto.method ?? payment.method,
+          refundedAt: dto.refundedAt ?? new Date(),
+          reason: dto.reason,
+          reference: dto.reference,
+          proofUrl: dto.proofUrl,
+          recordedBy: userId,
         },
       });
 
-      // Every invoice the money had settled goes back to owing it.
-      for (const allocation of allocations) {
-        await InvoicesService.refreshStatus(tx, allocation.invoiceId);
+      const fullyRefunded = netAfter.isZero();
+      if (fullyRefunded) {
+        await tx.payment.update({
+          where: { id: paymentId, version: payment.version },
+          data: {
+            status: PaymentStatus.REFUNDED,
+            rejectionReason: dto.reason,
+            version: { increment: 1 },
+          },
+        });
+      }
+
+      // Every invoice the money had settled goes back to owing what it lost.
+      for (const invoiceId of new Set(reversed.map((r) => r.invoiceId))) {
+        await InvoicesService.refreshStatus(tx, invoiceId);
       }
 
       await createAuditTrail(tx as never, {
@@ -536,17 +668,14 @@ export class PaymentsService {
         action: AuditAction.UPDATE,
         tableName: 'payments',
         recordId: paymentId,
-        oldValues: {
-          status: payment.status,
-          allocations: allocations.map((a) => ({
-            invoiceId: a.invoiceId,
-            amount: a.amount.toString(),
-          })),
-        } as never,
+        oldValues: { status: payment.status } as never,
         newValues: {
-          status: PaymentStatus.REFUNDED,
+          status: fullyRefunded ? PaymentStatus.REFUNDED : payment.status,
           reason: dto.reason,
-          reversedAllocations: allocations.length,
+          refundId: record.id,
+          refundAmount: record.amount.toString(),
+          remainingAfter: netAfter.toString(),
+          reversedAllocations: reversed,
         } as never,
       });
     });

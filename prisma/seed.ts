@@ -3,7 +3,7 @@ import { PrismaClient, type UnitSlot } from '../src/generated/prisma/client'
 import { PrismaPg } from '@prisma/adapter-pg'
 import { Pool } from 'pg'
 import * as bcrypt from 'bcrypt'
-import { seedReferenceData } from './reference-data'
+import { grantSuperAdmin, seedReferenceData } from './reference-data'
 
 /**
  * Development seeder — realistic Philippine data for the v4 domain.
@@ -57,6 +57,7 @@ async function main() {
             role: 'ADMIN', userType: 'SYSTEM_ADMIN', isEmailVerified: true,
         },
     })
+    await grantSuperAdmin(prisma, admin.id)
     const landlord1 = await prisma.user.create({
         data: {
             email: 'landlord1@renthub.com', password: HASH,

@@ -1,3 +1,5 @@
+import { AllowedPropertyIds } from '../common/decorators/allowed-property-ids.decorator';
+import type { AllowedProperties } from '../common/helpers/property-access.helper';
 import {
   Body,
   Controller,
@@ -49,8 +51,11 @@ export class LeasesController {
       'Filter by status, unit, slot, tenant or expiring-before. Each row ' +
       'carries an invoice summary and the transitions available from its state.',
   })
-  findAll(@Query() query: ListLeasesQueryDto) {
-    return this.leases.findAll(query);
+  findAll(
+    @Query() query: ListLeasesQueryDto,
+    @AllowedPropertyIds() allowed: AllowedProperties,
+  ) {
+    return this.leases.findAll(query, allowed);
   }
 
   @Post()
@@ -77,8 +82,11 @@ export class LeasesController {
       'Tenant, unit or bed slot, rent schedule, invoices with lines, deposit ' +
       'ledger, documents, inspections and the renewal chain.',
   })
-  findOne(@Param('leaseId') leaseId: string) {
-    return this.leases.findOne(leaseId);
+  findOne(
+    @Param('leaseId') leaseId: string,
+    @AllowedPropertyIds() allowed: AllowedProperties,
+  ) {
+    return this.leases.findOne(leaseId, allowed);
   }
 
   @Patch(':leaseId')

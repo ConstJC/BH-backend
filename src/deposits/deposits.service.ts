@@ -1,4 +1,9 @@
 import {
+  assertAllowed,
+  propertyWhere,
+  type AllowedProperties,
+} from '../common/helpers/property-access.helper';
+import {
   Injectable,
   NotFoundException,
   UnprocessableEntityException,
@@ -40,7 +45,8 @@ const OUTFLOW_TYPES: DepositEntryType[] = [
 export class DepositsService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async getLedger(leaseId: string) {
+  async getLedger(leaseId: string, allowed: AllowedProperties = null) {
+    await assertAllowed.lease(this.prisma, allowed, leaseId);
     const lease = await this.prisma.lease.findUnique({
       where: { id: leaseId },
       select: {
@@ -242,9 +248,12 @@ export class DepositsService {
    * This is the worklist that makes the close gate actionable: without it, a
    * lease that cannot be closed is invisible until someone tries.
    */
-  async pendingSettlements() {
+  async pendingSettlements(allowed: AllowedProperties = null) {
     const leases = await this.prisma.lease.findMany({
-      where: { status: { in: [LeaseStatus.EXPIRED, LeaseStatus.TERMINATED] } },
+      where: {
+        status: { in: [LeaseStatus.EXPIRED, LeaseStatus.TERMINATED] },
+        ...propertyWhere.lease(allowed),
+      },
       orderBy: { moveOutDate: 'asc' },
       select: {
         id: true,

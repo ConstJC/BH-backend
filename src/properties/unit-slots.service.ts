@@ -7,6 +7,12 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditAction, LeaseStatus } from '../generated/prisma/client';
 import { createAuditTrail } from '../common/helpers/audit.helper';
+import { checkSubscriptionLimit } from '../common/helpers/subscription-limit.helper';
+import { lockOrganizationCapacity } from '../common/helpers/space-usage.helper';
+import {
+  assertPropertyAllowed,
+  type AllowedProperties,
+} from '../common/helpers/property-access.helper';
 import { syncUnitStatus } from '../billing/billing-run.service';
 import type { CreateUnitSlotsDto } from './dto/create-unit-slots.dto';
 import type { UpdateUnitSlotDto } from './dto/update-unit-slot.dto';
@@ -25,8 +31,9 @@ import type { UpdateUnitSlotDto } from './dto/update-unit-slot.dto';
 export class UnitSlotsService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async findAll(unitId: string) {
+  async findAll(unitId: string, allowed: AllowedProperties = null) {
     const unit = await this.requireSlottedUnit(unitId, { allowWhole: true });
+    assertPropertyAllowed(allowed, unit.propertyId, 'Unit');
 
     const slots = await this.prisma.unitSlot.findMany({
       where: { unitId },
@@ -95,6 +102,20 @@ export class UnitSlotsService {
     }
 
     await this.prisma.$transaction(async (tx) => {
+      // Each added bed is a rentable space, so adding beds is a capacity
+      // change and goes through the same locked check as creating a unit.
+      const requested = dto.slots.length;
+      await lockOrganizationCapacity(tx, unit.propertyGroupId);
+      await checkSubscriptionLimit(tx, unit.propertyGroupId, 'space', {
+        requested,
+      });
+      await checkSubscriptionLimit(
+        tx,
+        unit.propertyGroupId,
+        'space_per_property',
+        { propertyId: unit.propertyId, requested },
+      );
+
       await tx.unitSlot.createMany({
         data: dto.slots.map((slot) => ({
           unitId,
@@ -249,6 +270,7 @@ export class UnitSlotsService {
       select: {
         id: true,
         unitName: true,
+        propertyId: true,
         propertyGroupId: true,
         occupancyMode: true,
         capacity: true,

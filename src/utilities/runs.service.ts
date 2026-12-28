@@ -1,4 +1,8 @@
 import {
+  assertAllowed,
+  type AllowedProperties,
+} from '../common/helpers/property-access.helper';
+import {
   ConflictException,
   Injectable,
   Logger,
@@ -48,7 +52,8 @@ export class RunsService {
 
   constructor(private readonly prisma: PrismaService) {}
 
-  async list(accountId: string) {
+  async list(accountId: string, allowed: AllowedProperties = null) {
+    await assertAllowed.utilityAccount(this.prisma, allowed, accountId);
     await this.requireAccount(accountId);
     return this.prisma.allocationRun.findMany({
       where: { accountId },
@@ -57,7 +62,8 @@ export class RunsService {
     });
   }
 
-  async findOne(runId: string) {
+  async findOne(runId: string, allowed: AllowedProperties = null) {
+    await assertAllowed.allocationRun(this.prisma, allowed, runId);
     const run = await this.prisma.allocationRun.findFirst({
       where: { id: runId },
       include: {

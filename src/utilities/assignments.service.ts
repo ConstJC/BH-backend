@@ -1,4 +1,8 @@
 import {
+  assertAllowed,
+  type AllowedProperties,
+} from '../common/helpers/property-access.helper';
+import {
   ConflictException,
   Injectable,
   NotFoundException,
@@ -20,7 +24,8 @@ import type {
 export class AssignmentsService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async occupantCounts(leaseId: string) {
+  async occupantCounts(leaseId: string, allowed: AllowedProperties = null) {
+    await assertAllowed.lease(this.prisma, allowed, leaseId);
     await this.requireLease(leaseId);
     return this.prisma.leaseOccupantCount.findMany({
       where: { leaseId },
@@ -80,7 +85,8 @@ export class AssignmentsService {
     return this.occupantCounts(leaseId);
   }
 
-  async unitAddons(unitId: string) {
+  async unitAddons(unitId: string, allowed: AllowedProperties = null) {
+    await assertAllowed.unit(this.prisma, allowed, unitId);
     await this.requireUnit(unitId);
     return this.prisma.unitAddon.findMany({
       where: { unitId },

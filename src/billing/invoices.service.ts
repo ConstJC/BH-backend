@@ -1,4 +1,9 @@
 import {
+  assertAllowed,
+  leaseIdFilter,
+  type AllowedProperties,
+} from '../common/helpers/property-access.helper';
+import {
   ConflictException,
   Injectable,
   NotFoundException,
@@ -56,13 +61,17 @@ export class InvoicesService {
     private readonly numbers: InvoiceNumberService,
   ) {}
 
-  async findAll(query: ListInvoicesQueryDto) {
+  async findAll(
+    query: ListInvoicesQueryDto,
+    allowed: AllowedProperties = null,
+  ) {
     const { page = 1, limit = 20 } = query;
     const skip = (page - 1) * limit;
+    const leaseId = await leaseIdFilter(this.prisma, allowed, query.leaseId);
 
     const where: Prisma.InvoiceWhereInput = {
       ...(query.status ? { status: query.status } : {}),
-      ...(query.leaseId ? { leaseId: query.leaseId } : {}),
+      ...(leaseId !== undefined ? { leaseId } : {}),
       ...(query.overdueOnly ? { status: InvoiceStatus.OVERDUE } : {}),
       ...(query.periodStartFrom || query.periodStartTo
         ? {
@@ -126,7 +135,8 @@ export class InvoicesService {
     return { data: invoices, meta };
   }
 
-  async findOne(invoiceId: string) {
+  async findOne(invoiceId: string, allowed: AllowedProperties = null) {
+    await assertAllowed.invoice(this.prisma, allowed, invoiceId);
     const invoice = await this.prisma.invoice.findUnique({
       where: { id: invoiceId },
       include: {

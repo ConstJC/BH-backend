@@ -1,5 +1,5 @@
 import { Module } from '@nestjs/common';
-import { PrismaService } from '../prisma/prisma.service';
+import { AccessControlModule } from '../access-control/access-control.module';
 import { StorageModule } from '../storage/storage.module';
 import { AccountsService } from './accounts.service';
 import { AssignmentsService } from './assignments.service';
@@ -10,10 +10,9 @@ import { RunsService } from './runs.service';
 import { UtilitiesController } from './utilities.controller';
 
 @Module({
-  imports: [StorageModule],
+  imports: [StorageModule, AccessControlModule],
   controllers: [UtilitiesController],
   providers: [
-    PrismaService,
     MetersService,
     AccountsService,
     RunsService,

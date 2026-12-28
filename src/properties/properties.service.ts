@@ -13,6 +13,12 @@ import {
 } from '../generated/prisma/client';
 import { createAuditTrail } from '../common/helpers/audit.helper';
 import { checkSubscriptionLimit } from '../common/helpers/subscription-limit.helper';
+import { lockOrganizationCapacity } from '../common/helpers/space-usage.helper';
+import {
+  assertPropertyAllowed,
+  propertyWhere,
+  type AllowedProperties,
+} from '../common/helpers/property-access.helper';
 import { syncUnitStatus } from '../billing/billing-run.service';
 import { CreatePropertyDto } from './dto/create-property.dto';
 import { UpdatePropertyDto } from './dto/update-property.dto';
@@ -20,6 +26,7 @@ import { CreateUnitDto } from './dto/create-unit.dto';
 import { UpdateUnitDto } from './dto/update-unit.dto';
 import { PaginationDto, PaginationMeta } from '../common/dto/pagination.dto';
 import { StorageService } from '../storage/storage.service';
+import { countSpaces } from '../common/helpers/space-usage.helper';
 
 @Injectable()
 export class PropertiesService {
@@ -29,17 +36,22 @@ export class PropertiesService {
   ) {}
 
   async createProperty(pgId: string, userId: string, dto: CreatePropertyDto) {
-    await checkSubscriptionLimit(this.prisma, pgId, 'property');
-    const property = await this.prisma.property.create({
-      data: {
-        propertyGroupId: pgId,
-        propertyType: dto.propertyType,
-        propertyName: dto.propertyName,
-        addressLine: dto.addressLine,
-        city: dto.city,
-        province: dto.province ?? undefined,
-        postalCode: dto.postalCode ?? undefined,
-      },
+    // Check and insert share one transaction behind a per-organization lock,
+    // so two simultaneous requests cannot both slip under the limit.
+    const property = await this.prisma.$transaction(async (tx) => {
+      await lockOrganizationCapacity(tx, pgId);
+      await checkSubscriptionLimit(tx, pgId, 'property');
+      return tx.property.create({
+        data: {
+          propertyGroupId: pgId,
+          propertyType: dto.propertyType,
+          propertyName: dto.propertyName,
+          addressLine: dto.addressLine,
+          city: dto.city,
+          province: dto.province ?? undefined,
+          postalCode: dto.postalCode ?? undefined,
+        },
+      });
     });
     await createAuditTrail(this.prisma, {
       userId,
@@ -51,18 +63,30 @@ export class PropertiesService {
     return property;
   }
 
-  async findAllProperties(pgId: string, pagination: PaginationDto) {
+  async findAllProperties(
+    pgId: string,
+    pagination: PaginationDto,
+    allowed: AllowedProperties = null,
+  ) {
     const { page = 1, limit = 20 } = pagination;
     const skip = (page - 1) * limit;
     const [items, total] = await Promise.all([
       this.prisma.property.findMany({
-        where: { propertyGroupId: pgId, deletedAt: null },
+        where: {
+          propertyGroupId: pgId,
+          deletedAt: null,
+          ...propertyWhere.property(allowed),
+        },
         skip,
         take: limit,
         orderBy: { createdAt: 'desc' },
       }),
       this.prisma.property.count({
-        where: { propertyGroupId: pgId, deletedAt: null },
+        where: {
+          propertyGroupId: pgId,
+          deletedAt: null,
+          ...propertyWhere.property(allowed),
+        },
       }),
     ]);
     const unitCounts = await Promise.all(
@@ -82,16 +106,26 @@ export class PropertiesService {
         return { total, occupied, available, maintenance };
       }),
     );
+    // The plan's limits count spaces (whole units plus bed slots), not units.
+    const spaceCounts = await Promise.all(
+      items.map((p) => countSpaces(this.prisma, pgId, p.id)),
+    );
     const data = items.map((p, i) => ({
       ...p,
       _count: { units: unitCounts[i].total },
+      spaceCount: spaceCounts[i],
       unitCount: unitCounts[i],
     }));
     const meta: PaginationMeta = { page, limit, total };
     return { data, meta };
   }
 
-  async findPropertyById(pgId: string, propertyId: string) {
+  async findPropertyById(
+    pgId: string,
+    propertyId: string,
+    allowed: AllowedProperties = null,
+  ) {
+    assertPropertyAllowed(allowed, propertyId);
     const property = await this.prisma.property.findFirst({
       where: { id: propertyId, propertyGroupId: pgId, deletedAt: null },
     });
@@ -107,6 +141,7 @@ export class PropertiesService {
     return {
       ...property,
       _count: { units: units.length },
+      spaceCount: await countSpaces(this.prisma, pgId, propertyId),
       unitCount: {
         total: units.length,
         occupied: units.filter((u) => u.status === 'OCCUPIED').length,
@@ -252,44 +287,52 @@ export class PropertiesService {
     if (!property) {
       throw new NotFoundException('Property not found');
     }
-    await checkSubscriptionLimit(this.prisma, property.propertyGroupId, 'unit');
-    await checkSubscriptionLimit(
-      this.prisma,
-      property.propertyGroupId,
-      'unit_per_property',
-      { propertyId },
-    );
     const occupancyMode = dto.occupancyMode ?? 'WHOLE';
     // capacity must equal the count of live slots, so a WHOLE unit is always 1
     // and a SLOTTED unit gets exactly `capacity` slots created alongside it.
     const capacity =
       occupancyMode === 'SLOTTED' ? Math.max(1, dto.capacity ?? 1) : 1;
+    // A slotted unit is not a space itself; each of its beds is. Checking one
+    // would let a six-bed room straddle the limit.
+    const requested = capacity;
 
-    const unit = await this.prisma.unit.create({
-      data: {
-        propertyId,
-        // Scope is denormalized onto the unit so the Prisma extension can
-        // filter without joining through the property.
-        propertyGroupId: property.propertyGroupId,
-        unitType: dto.unitType,
-        unitName: dto.unitName,
-        monthlyRent: dto.monthlyRent,
-        floorNumber: dto.floorNumber ?? undefined,
-        maxOccupants: dto.maxOccupants ?? undefined,
-        occupancyMode,
-        capacity,
-        status: 'AVAILABLE',
-        metadata: dto.metadata as Prisma.InputJsonObject | undefined,
-        slots:
-          occupancyMode === 'SLOTTED'
-            ? {
-                create: Array.from({ length: capacity }, (_, index) => ({
-                  propertyGroupId: property.propertyGroupId,
-                  slotLabel: `Bed ${index + 1}`,
-                })),
-              }
-            : undefined,
-      },
+    const unit = await this.prisma.$transaction(async (tx) => {
+      await lockOrganizationCapacity(tx, property.propertyGroupId);
+      await checkSubscriptionLimit(tx, property.propertyGroupId, 'space', {
+        requested,
+      });
+      await checkSubscriptionLimit(
+        tx,
+        property.propertyGroupId,
+        'space_per_property',
+        { propertyId, requested },
+      );
+      return tx.unit.create({
+        data: {
+          propertyId,
+          // Scope is denormalized onto the unit so the Prisma extension can
+          // filter without joining through the property.
+          propertyGroupId: property.propertyGroupId,
+          unitType: dto.unitType,
+          unitName: dto.unitName,
+          monthlyRent: dto.monthlyRent,
+          floorNumber: dto.floorNumber ?? undefined,
+          maxOccupants: dto.maxOccupants ?? undefined,
+          occupancyMode,
+          capacity,
+          status: 'AVAILABLE',
+          metadata: dto.metadata as Prisma.InputJsonObject | undefined,
+          slots:
+            occupancyMode === 'SLOTTED'
+              ? {
+                  create: Array.from({ length: capacity }, (_, index) => ({
+                    propertyGroupId: property.propertyGroupId,
+                    slotLabel: `Bed ${index + 1}`,
+                  })),
+                }
+              : undefined,
+        },
+      });
     });
     await createAuditTrail(this.prisma, {
       userId,
@@ -348,7 +391,9 @@ export class PropertiesService {
     propertyId: string,
     pagination: PaginationDto,
     status?: string,
+    allowed: AllowedProperties = null,
   ) {
+    assertPropertyAllowed(allowed, propertyId);
     const { page = 1, limit = 20 } = pagination;
     const skip = (page - 1) * limit;
     const where: Prisma.UnitWhereInput = { propertyId, deletedAt: null };
@@ -388,12 +433,14 @@ export class PropertiesService {
     pgId: string,
     pagination: PaginationDto,
     status?: string,
+    allowed: AllowedProperties = null,
   ) {
     const { page = 1, limit = 20 } = pagination;
     const skip = (page - 1) * limit;
     const where: Prisma.UnitWhereInput = {
       property: { propertyGroupId: pgId, deletedAt: null },
       deletedAt: null,
+      ...propertyWhere.unit(allowed),
     };
     if (status) where.status = status as UnitStatus;
 
@@ -431,7 +478,7 @@ export class PropertiesService {
     return { data, meta };
   }
 
-  async findUnitById(unitId: string) {
+  async findUnitById(unitId: string, allowed: AllowedProperties = null) {
     const unit = await this.prisma.unit.findUnique({
       where: { id: unitId },
       include: {
@@ -489,6 +536,7 @@ export class PropertiesService {
     if (!unit) {
       throw new NotFoundException('Unit not found');
     }
+    assertPropertyAllowed(allowed, unit.propertyId, 'Unit');
 
     return {
       ...unit,

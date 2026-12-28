@@ -102,9 +102,15 @@ describe('forbidden-page causes', () => {
     expect(await subscriptionStatus()).toBe(200);
   });
 
-  it('still reports no working subscription once cancelled', async () => {
+  it('keeps a cancelled subscription on its plan until the paid period ends', async () => {
     await setStatus('CANCELED');
-    expect(await subscriptionStatus()).toBe(404);
+    const res = await request(app.getHttpServer())
+      .get(`/api/property-groups/${org.propertyGroupId}/subscription`)
+      .set('Authorization', `Bearer ${tokens.owner}`);
+    expect(res.status).toBe(200);
+    expect((res.body as { data: { state: string } }).data.state).toBe(
+      'CANCELED_PAID_THROUGH',
+    );
   });
 
   it('rejects a system admin without the ADMIN role', async () => {
@@ -122,7 +128,13 @@ describe('forbidden-page causes', () => {
   });
 
   it('accepts a matching pair, and fills in the role when it is left out', async () => {
-    const res = await createUser({ userType: 'SYSTEM_ADMIN' });
+    const superAdmin = await prisma.accessRole.findUniqueOrThrow({
+      where: { code: 'SUPER_ADMIN' },
+    });
+    const res = await createUser({
+      userType: 'SYSTEM_ADMIN',
+      accessRoleIds: [superAdmin.id],
+    });
     expect(res.status).toBe(201);
     const created = ((res.body as { data?: { role: string } }).data ??
       res.body) as { role: string };

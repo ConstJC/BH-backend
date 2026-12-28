@@ -24,6 +24,9 @@ import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { JwtPayload } from '../auth/types';
 import { OrgScopeGuard } from '../common/guards/org-scope.guard';
 import { SystemScope } from '../common/scope/system-scope.decorator';
+import { AdminPermissionGuard } from '../admin/access/admin-permission.guard';
+import { RequirePermission } from '../admin/access/require-permission.decorator';
+import { ADMIN_PERMISSION_CODES } from '../admin/access/admin-permission-codes';
 import { AddonCatalogService } from './addon-catalog.service';
 import { CreateAddonCatalogDto } from './dto/create-addon-catalog.dto';
 import { UpdateAddonCatalogDto } from './dto/update-addon-catalog.dto';
@@ -38,7 +41,13 @@ import { ListAddonCatalogQueryDto } from './dto/list-addon-catalog-query.dto';
  */
 @ApiTags('Admin')
 @Controller('admin/addon-catalog')
-@UseGuards(JwtAuthGuard, RolesGuard, UserTypeGuard, OrgScopeGuard)
+@UseGuards(
+  JwtAuthGuard,
+  RolesGuard,
+  UserTypeGuard,
+  OrgScopeGuard,
+  AdminPermissionGuard,
+)
 @Roles(UserRole.ADMIN)
 @UserTypes(UserType.SYSTEM_ADMIN)
 @SystemScope('the platform add-on catalog belongs to no organization')
@@ -47,6 +56,7 @@ export class AdminAddonCatalogController {
   constructor(private readonly addons: AddonCatalogService) {}
 
   @Get()
+  @RequirePermission(ADMIN_PERMISSION_CODES.ADDON_VIEW)
   @ApiOperation({ summary: 'Platform-wide add-on catalog' })
   @ApiResponse({ status: 200, description: 'Paginated list' })
   findAll(@Query() query: ListAddonCatalogQueryDto) {
@@ -54,6 +64,7 @@ export class AdminAddonCatalogController {
   }
 
   @Post()
+  @RequirePermission(ADMIN_PERMISSION_CODES.ADDON_EDIT)
   @ApiOperation({ summary: 'Create a platform add-on' })
   @ApiResponse({ status: 201, description: 'Add-on created' })
   @ApiResponse({
@@ -65,6 +76,7 @@ export class AdminAddonCatalogController {
   }
 
   @Patch(':catalogId')
+  @RequirePermission(ADMIN_PERMISSION_CODES.ADDON_EDIT)
   @ApiOperation({ summary: 'Update a platform add-on' })
   @ApiResponse({ status: 200, description: 'Add-on updated' })
   @ApiResponse({ status: 403, description: 'Not a platform add-on' })

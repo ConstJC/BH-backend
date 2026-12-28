@@ -96,6 +96,7 @@ export class InvoiceAssemblyService {
         period,
         tx,
         currencyCode,
+        drafts,
       });
       drafts.push(...contributed);
     }

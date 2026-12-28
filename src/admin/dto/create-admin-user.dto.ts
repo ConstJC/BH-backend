@@ -1,8 +1,9 @@
 import { Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
+  ArrayUnique,
+  IsArray,
   IsBoolean,
-  IsDefined,
   IsEmail,
   IsEnum,
   IsOptional,
@@ -92,12 +93,31 @@ export class CreateAdminUserDto {
   @MaxLength(32)
   phone?: string;
 
-  @ApiPropertyOptional({ type: () => CreateAdminUserPropertyGroupDto })
-  @ValidateIf((dto: CreateAdminUserDto) => dto.userType === UserType.LANDLORD)
-  @IsDefined({
-    message: 'propertyGroup is required when userType is LANDLORD',
+  @ApiPropertyOptional({
+    type: [String],
+    description:
+      'Team role ids. Required (at least one) for SYSTEM_ADMIN, refused for everyone else.',
   })
+  @IsOptional()
+  @IsArray()
+  @ArrayUnique()
+  @IsString({ each: true })
+  accessRoleIds?: string[];
+
+  @ApiPropertyOptional({
+    type: () => CreateAdminUserPropertyGroupDto,
+    description: 'LANDLORD only: a new business for them to own.',
+  })
+  @IsOptional()
   @ValidateNested()
   @Type(() => CreateAdminUserPropertyGroupDto)
   propertyGroup?: CreateAdminUserPropertyGroupDto;
+
+  @ApiPropertyOptional({
+    description:
+      'LANDLORD only: add them as a co-owner of this existing property group.',
+  })
+  @IsOptional()
+  @IsString()
+  propertyGroupId?: string;
 }

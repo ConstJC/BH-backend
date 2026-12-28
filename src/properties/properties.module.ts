@@ -2,7 +2,6 @@ import { Module } from '@nestjs/common';
 import { PropertiesController } from './properties.controller';
 import { PropertiesService } from './properties.service';
 import { UnitSlotsService } from './unit-slots.service';
-import { PrismaService } from '../prisma/prisma.service';
 import { AccessControlModule } from '../access-control/access-control.module';
 import { BillingModule } from '../billing/billing.module';
 import { StorageModule } from '../storage/storage.module';
@@ -15,7 +14,7 @@ import { StorageModule } from '../storage/storage.module';
 @Module({
   imports: [AccessControlModule, BillingModule, StorageModule],
   controllers: [PropertiesController],
-  providers: [PropertiesService, UnitSlotsService, PrismaService],
+  providers: [PropertiesService, UnitSlotsService],
   exports: [PropertiesService, UnitSlotsService],
 })
 export class PropertiesModule {}

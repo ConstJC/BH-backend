@@ -61,6 +61,12 @@ export type ContributionContext = {
   tx: Prisma.TransactionClient;
   /** Snapshotted from the organization at issue. */
   currencyCode: string;
+  /**
+   * Lines the contributors before this one have produced for this invoice.
+   * A contributor that adjusts what others charged, such as the advance rent
+   * credit, reads them; most ignore it.
+   */
+  drafts?: readonly InvoiceLineDraft[];
 };
 
 /**

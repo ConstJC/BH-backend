@@ -6,7 +6,7 @@
 Base URL: `http://localhost:<PORT>/api` (global prefix `api`, URI versioning enabled; `/` and `/health` are outside the prefix).
 Envelopes: [ARCHITECTURE.md §9](ARCHITECTURE.md). Pipeline and guard semantics: [ARCHITECTURE.md §3](ARCHITECTURE.md).
 
-**Legend** — Org roles are exact-match: `O` = OWNER, `A` = ADMIN, `S` = STAFF. `T:` = `@UserTypes`. `P` = `PlanAccessGuard` (menu + permission; only active when `PLAN_ENTITLEMENTS_ENABLED=true`). `🔓` = public. `SYS` = `@SystemScope` (cross-org).
+**Legend** — Org roles are exact-match: `O` = OWNER, `A` = ADMIN, `S` = STAFF. `T:` = `@UserTypes`. `P` = `PlanAccessGuard` (menu + permission; on unless `PLAN_ENTITLEMENTS_ENABLED=false`). `🔓` = public. `SYS` = `@SystemScope` (cross-org).
 
 ---
 
@@ -42,10 +42,15 @@ Envelopes: [ARCHITECTURE.md §9](ARCHITECTURE.md). Pipeline and guard semantics:
 | POST | `/property-groups` | SYS (creating an org) |
 | GET | `/property-groups` | SYS (only orgs caller belongs to) |
 | PATCH | `/property-groups/:pgId` | O |
+| GET | `/property-groups/invitations` | caller's own pending invitations (no `:pgId`) |
+| POST | `/property-groups/invitations/:memberId/accept` | the invitee; re-checks the seat (402 if none) |
+| POST | `/property-groups/invitations/:memberId/decline` | the invitee |
 | GET | `/property-groups/:pgId/members` | any accepted member |
 | POST | `/property-groups/:pgId/members` | O (invite) |
 | PATCH | `/property-groups/:pgId/members/:mId` | O |
 | DELETE | `/property-groups/:pgId/members/:mId` | O |
+| GET | `/property-groups/:pgId/reports?months=` | O A · paid: `REPORT_VIEW` (Business) |
+| GET | `/property-groups/:pgId/reports/export?report=&months=` | O A · paid: `REPORT_EXPORT` (Business) · CSV |
 | GET | `/property-groups/:pgId/subscription` | any accepted member |
 | GET | `/property-groups/:pgId/stats/overview` | any accepted member |
 
@@ -113,7 +118,7 @@ No `OrgRoleGuard`: any accepted member passes (plan permission still applies).
 | POST | `/` | O A S |
 | POST | `/:paymentId/confirm` · `/reject` | O A S |
 | POST | `/:paymentId/allocations` | O A |
-| POST | `/:paymentId/refund` | O |
+| POST | `/:paymentId/refund` | O (optional `amount` = partial refund; 409 `REFUND_EXCEEDS_PAYMENT`) |
 
 ## Deposits — `/property-groups/:pgId` (JWT, OrgScope, OrgRole)
 
@@ -129,7 +134,7 @@ No `OrgRoleGuard`: any accepted member passes (plan permission still applies).
 | Method | Path | Access |
 |---|---|---|
 | GET | `/property-groups/:pgId/addon-catalog` | T: LANDLORD/SYS_ADMIN, P `ADDON_VIEW` |
-| POST · PATCH | `/property-groups/:pgId/addon-catalog[/:catalogId]` | P `ADDON_MANAGE` |
+| POST · PATCH | `/property-groups/:pgId/addon-catalog[/:catalogId]` | O A, P `ADDON_MANAGE` |
 | GET · POST · PATCH | `/admin/addon-catalog[/:catalogId]` | SYS, ADMIN, T: SYSTEM_ADMIN |
 
 Org rows are `UnitAddonCatalog` with `propertyGroupId`; platform rows have `NULL` and are read-only from an org.
@@ -169,26 +174,30 @@ Roles: **O**wner, **A**dmin, **S**taff.
 
 Responses are explicit allow-lists. Widening them needs sign-off ([AGENTS.md §4](../AGENTS.md)).
 
-## Platform admin — `/admin` (JWT, ADMIN, T: SYSTEM_ADMIN, SYS)
+## Platform admin — `/admin` (JWT, ADMIN, T: SYSTEM_ADMIN, SYS, team permission)
+
+Every route here and under `/admin/settings` and `/admin/addon-catalog` also needs a team permission (`@RequirePermission`, D-17). A team member with no role, or without the permission, gets 403. Permission codes per area: users `ADMIN_USER_VIEW/CREATE/EDIT/ASSIGN_ROLE`, orgs `ADMIN_ORG_VIEW/CREATE/EDIT/SUSPEND`, subscriptions `ADMIN_SUBSCRIPTION_VIEW/ASSIGN`, plans `ADMIN_PLAN_VIEW/CREATE/EDIT` (the plan and menu/permission catalogs `GET /admin/access/menus|permissions` need `ADMIN_PLAN_VIEW`), add-ons `ADMIN_ADDON_VIEW/EDIT`, `ADMIN_DASHBOARD_VIEW`, `ADMIN_AUDIT_VIEW`.
 
 | Area | Routes |
 |---|---|
-| Users | `GET /admin/users` · `GET /admin/users/:id/details` · `POST /admin/users` · `PATCH /admin/users/:id` · `POST /admin/users/:id/resend-invite` |
-| Orgs | `GET/POST /admin/property-groups` · `PATCH /admin/property-groups/:id` · `GET …/:id/details` |
+| Users | `GET /admin/users` · `GET /admin/users/:id/details` · `POST /admin/users` · `PATCH /admin/users/:id` · `POST /admin/users/:id/resend-invite`. `POST` takes `accessRoleIds` (team roles): at least one is required for `SYSTEM_ADMIN` and it must be empty for everyone else; `PATCH` may replace them (needs `ADMIN_USER_ASSIGN_ROLE`; not your own; only a Super Admin changes a Super Admin). List and details return `accessRoles: {id, code, name}[]`. |
+| Orgs | `GET/POST /admin/property-groups` · `PATCH /admin/property-groups/:id` · `GET …/:id/details`. Changing `status`, `suspensionReason` or `suspensionNote` also needs `ADMIN_ORG_SUSPEND`. `POST` takes `ownerUserId` (optional: an existing landlord without a group); it creates no user and sends no email. `POST /admin/users` for a landlord takes `propertyGroup` (new), `propertyGroupId` (join as co-owner, needs `ADMIN_ORG_EDIT`, ignores the plan's account limit) or neither. |
+| Team access | `GET /admin/me/access` (any team member; roles, `isSuper`, menus, permissions) · `GET /admin/access/roles` (roles the caller may give, with `assignable`; needs `ADMIN_USER_ASSIGN_ROLE`) |
 | Subscriptions | `GET /admin/subscriptions` |
-| Plans | `GET/POST /admin/subscription-plans` · `PATCH …/:id` · `PATCH …/:id/status` |
+| Plans | `GET/POST /admin/subscription-plans` · `PATCH …/:id` · `PATCH …/:id/status`. `POST` takes an optional `billingInterval` (`MONTHLY` default, or `ANNUAL`); it is fixed at creation and `PATCH` rejects it. For an annual plan `priceAmount` is the price of the whole year. Both `POST` and `PATCH` take the pricing-page fields `compareAtAmount` (crossed-out price, must exceed `priceAmount`; `null` clears), `trialDays`, `tagline`, `highlightLabel`, `isPublic` and `sortOrder` (a new plan goes last when omitted). |
 | Catalogs | `GET /admin/access/menus` · `GET /admin/access/permissions` |
 | Audit | `GET /admin/audit` |
 
-## Admin settings — `/admin/settings` (JWT, ADMIN, T: SYSTEM_ADMIN, SYS) — **config only, not enforced (D-04)**
+## Admin settings — `/admin/settings` (JWT, ADMIN, T: SYSTEM_ADMIN, SYS, team permission) — team roles, enforced (D-17)
 
 | Area | Routes |
 |---|---|
-| Menus | `GET/POST /menus` · `GET/PATCH /menus/:id` · `PATCH /menus/:id/archive` · `/restore` |
-| Roles | `GET/POST /roles` · `GET/PATCH /roles/:id` · `PATCH /roles/:id/archive` · `/restore` |
-| Role ↔ menu | `GET /roles/:id/access` · `PUT /roles/:id/access/menus` |
+| Menus | `GET /menus` · `GET /menus/:id` (`ADMIN_MENU_VIEW`) · `POST /menus` · `PATCH /menus/:id` · `PATCH /menus/:id/archive` · `/restore` (`ADMIN_MENU_MANAGE`) |
+| Roles | `GET /roles` · `GET /roles/:id` (`ADMIN_ROLE_VIEW`) · `POST /roles` · `PATCH /roles/:id` · `PATCH /roles/:id/archive` · `/restore` (`ADMIN_ROLE_MANAGE`). Responses carry `menuCodes`, `permissionCodes` and `memberCount`. |
+| Role ↔ menu | `GET /roles/:id/access` (`ADMIN_ROLE_VIEW`; returns menus and permissions) · `PUT /roles/:id/access/menus` (`ADMIN_ROLE_MANAGE`) |
+| Role ↔ permission | `GET /permissions` (`ADMIN_ROLE_VIEW`; the catalog with plain-language labels) · `PUT /roles/:id/access/permissions` with `{permissionCodes}` (`ADMIN_ROLE_MANAGE`). Super Admin cannot be edited (409); a caller who is not a Super Admin can only add permissions they hold (403). |
 
-Business-rule rejections here (e.g. archiving a system role) must be **409**.
+Business-rule rejections here (e.g. archiving a system role, archiving a role people hold — `ROLE_IN_USE`) must be **409**. `LAST_SUPER_ADMIN` is also 409.
 
 ## App
 

@@ -1,3 +1,5 @@
+import { AllowedPropertyIds } from '../common/decorators/allowed-property-ids.decorator';
+import type { AllowedProperties } from '../common/helpers/property-access.helper';
 import {
   Controller,
   Get,
@@ -66,9 +68,10 @@ export class TenantsController {
   async findAll(
     @Param('pgId') pgId: string,
     @Query() query: ListTenantsQueryDto,
+    @AllowedPropertyIds() allowed: AllowedProperties,
   ) {
     const { page, limit, status } = query;
-    return this.tenantsService.findAll(pgId, { page, limit }, status);
+    return this.tenantsService.findAll(pgId, { page, limit }, status, allowed);
   }
 
   @Get(':id')
@@ -81,8 +84,12 @@ export class TenantsController {
   })
   @ApiResponse({ status: 403, description: 'Forbidden' })
   @ApiResponse({ status: 404, description: 'Not found' })
-  async findOne(@Param('pgId') pgId: string, @Param('id') id: string) {
-    return this.tenantsService.findOne(pgId, id);
+  async findOne(
+    @Param('pgId') pgId: string,
+    @Param('id') id: string,
+    @AllowedPropertyIds() allowed: AllowedProperties,
+  ) {
+    return this.tenantsService.findOne(pgId, id, allowed);
   }
 
   @Patch(':id')
@@ -97,8 +104,9 @@ export class TenantsController {
     @Param('id') id: string,
     @CurrentUser() user: JwtPayload,
     @Body() dto: UpdateTenantDto,
+    @AllowedPropertyIds() allowed: AllowedProperties,
   ) {
-    return this.tenantsService.update(pgId, id, user.sub, dto);
+    return this.tenantsService.update(pgId, id, user.sub, dto, allowed);
   }
 
   @Delete(':id')
@@ -114,7 +122,8 @@ export class TenantsController {
     @Param('pgId') pgId: string,
     @Param('id') id: string,
     @CurrentUser() user: JwtPayload,
+    @AllowedPropertyIds() allowed: AllowedProperties,
   ) {
-    await this.tenantsService.remove(pgId, id, user.sub);
+    await this.tenantsService.remove(pgId, id, user.sub, allowed);
   }
 }

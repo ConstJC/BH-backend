@@ -96,7 +96,11 @@ describe('landlord subscription overview', () => {
   }, 60_000);
 
   it('reports EXPIRED when the period has already ended', async () => {
-    // The fixture's period ended in the past while its status is still ACTIVE.
+    // The fixture's period runs far ahead (so the grace period never ends under
+    // a test); end it here, leaving the status ACTIVE.
+    await setSubscription({
+      currentPeriodEnd: new Date(Date.now() - 10 * DAY),
+    });
     const result = await overview();
     expect(result.state).toBe('EXPIRED');
     expect(result.current?.planName).toContain('Plan');

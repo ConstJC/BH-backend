@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -14,6 +15,9 @@ import { ListAccessQueryDto } from './dto/list-access-query.dto';
 import { UpdateAccessMenuDto } from './dto/update-access-menu.dto';
 import { UpdateAccessRoleDto } from './dto/update-access-role.dto';
 import { UpdateRoleMenuAccessDto } from './dto/update-role-menu-access.dto';
+import { UpdateRolePermissionAccessDto } from './dto/update-role-permission-access.dto';
+import { hasPermission, type AdminAccess } from '../admin/access/admin-access';
+import { SUPER_ADMIN_ROLE_CODE } from '../admin/access/admin-permission-codes';
 
 // System-role rules answer 409, not 403: the frontend treats any 403 as
 // "not authorized" and redirects away from the page.
@@ -30,6 +34,10 @@ const ROLE_INCLUDE = {
     where: { menu: { deletedAt: null } },
     select: { menu: { select: { code: true } } },
   },
+  rolePermissions: {
+    select: { permission: { select: { code: true } } },
+  },
+  _count: { select: { userRoles: true } },
 } satisfies Prisma.AccessRoleInclude;
 
 /** A role and a menu may be linked when their scopes match or either is BOTH. */
@@ -265,6 +273,14 @@ export class AdminSettingsService {
     if (before.isSystem) {
       throw new ConflictException('System roles cannot be archived');
     }
+    // An archived role grants nothing, so archiving one that people hold would
+    // quietly take their access away.
+    if (before._count.userRoles > 0) {
+      throw new ConflictException({
+        code: 'ROLE_IN_USE',
+        message: `${before._count.userRoles} people hold this role. Move them to another role first.`,
+      });
+    }
     const row = await this.prisma.accessRole.update({
       where: { id },
       data: {
@@ -313,7 +329,80 @@ export class AdminSettingsService {
     return {
       role: { id: roleId, code, name, scope },
       menus: this.menuCodes(role),
+      permissions: this.permissionCodes(role),
     };
+  }
+
+  // ── Role → permission access ─────────────────────────────────────────────
+
+  async listPermissions() {
+    return this.prisma.accessPermission.findMany({
+      where: { isActive: true },
+      orderBy: [{ groupName: 'asc' }, { sortOrder: 'asc' }, { code: 'asc' }],
+      select: {
+        id: true,
+        code: true,
+        label: true,
+        groupName: true,
+        description: true,
+      },
+    });
+  }
+
+  /**
+   * Replaces the role's whole permission set. Super Admin is "everything" by
+   * rule and is not edited here. Someone who is not a Super Admin may only hand
+   * out permissions they hold, so this can never be a way to promote yourself.
+   */
+  async updateRolePermissionAccess(
+    id: string,
+    dto: UpdateRolePermissionAccessDto,
+    userId: string,
+    actor: AdminAccess,
+  ) {
+    const role = await this.findRole(id);
+    if (role.code === SUPER_ADMIN_ROLE_CODE) {
+      throw new ConflictException(
+        'Super Admin always has every permission and cannot be edited',
+      );
+    }
+    const permissions = await this.prisma.accessPermission.findMany({
+      where: { code: { in: dto.permissionCodes }, isActive: true },
+    });
+    const found = new Set(permissions.map((p) => p.code));
+    const unknown = dto.permissionCodes.filter((c) => !found.has(c));
+    if (unknown.length) {
+      throw new BadRequestException(
+        `Unknown permissions: ${unknown.join(', ')}`,
+      );
+    }
+
+    const before = this.permissionCodes(role);
+    if (!actor.isSuper) {
+      const added = dto.permissionCodes.filter((c) => !before.includes(c));
+      const notHeld = added.filter((c) => !hasPermission(actor, c as never));
+      if (notHeld.length) {
+        throw new ForbiddenException(
+          `You cannot give permissions you do not hold: ${notHeld.join(', ')}`,
+        );
+      }
+    }
+
+    await this.prisma.$transaction([
+      this.prisma.accessRolePermission.deleteMany({ where: { roleId: id } }),
+      this.prisma.accessRolePermission.createMany({
+        data: permissions.map((p) => ({ roleId: id, permissionId: p.id })),
+      }),
+    ]);
+    await this.audit(
+      userId,
+      AuditAction.UPDATE,
+      'access_role_permissions',
+      id,
+      { permissions: before },
+      { permissions: [...dto.permissionCodes].sort() },
+    );
+    return this.getRoleAccess(id);
   }
 
   /** Replaces the role's whole menu set; `menuCodes` is the new truth. */
@@ -389,12 +478,20 @@ export class AdminSettingsService {
     return role.roleMenus.map((rm) => rm.menu.code).sort();
   }
 
+  private permissionCodes(role: {
+    rolePermissions: { permission: { code: string } }[];
+  }) {
+    return role.rolePermissions.map((rp) => rp.permission.code).sort();
+  }
+
   private presentRole(role: Awaited<ReturnType<typeof this.findRole>>) {
-    const { roleMenus, ...rest } = role;
+    const { roleMenus, rolePermissions, _count, ...rest } = role;
     return {
       ...rest,
       status: status(role),
       menuCodes: this.menuCodes({ roleMenus }),
+      permissionCodes: this.permissionCodes({ rolePermissions }),
+      memberCount: _count.userRoles,
     };
   }
 

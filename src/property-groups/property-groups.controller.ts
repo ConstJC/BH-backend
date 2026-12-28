@@ -1,8 +1,10 @@
+import { SetPropertyAccessDto } from './dto/set-property-access.dto';
 import {
   Controller,
   Get,
   Post,
   Patch,
+  Put,
   Delete,
   Body,
   Param,
@@ -24,6 +26,11 @@ import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { JwtPayload } from '../auth/types';
 import { OrgScopeGuard } from '../common/guards/org-scope.guard';
 import { SystemScope } from '../common/scope/system-scope.decorator';
+import { PlanAccessGuard } from '../access-control/plan-access.guard';
+import { RequirePaidFeature } from '../access-control/decorators/require-paid-feature.decorator';
+import { PERMISSION_CODES } from '../access-control/constants/permission-codes';
+import { AllowedPropertyIds } from '../common/decorators/allowed-property-ids.decorator';
+import type { AllowedProperties } from '../common/helpers/property-access.helper';
 import { OrgRoleGuard } from './guards/org-role.guard';
 import { OrgRoles } from './decorators/org-roles.decorator';
 import { PropertyGroupsService } from './property-groups.service';
@@ -64,6 +71,36 @@ export class PropertyGroupsController {
     return this.propertyGroupsService.findAll(user.sub);
   }
 
+  @Get('invitations')
+  @SystemScope('lists only the pending invitations addressed to the caller')
+  @ApiOperation({ summary: 'Pending organization invitations for me' })
+  async invitations(@CurrentUser() user: JwtPayload) {
+    return this.propertyGroupsService.listInvitations(user.sub);
+  }
+
+  @Post('invitations/:memberId/accept')
+  @HttpCode(HttpStatus.OK)
+  @SystemScope('accepts only an invitation addressed to the caller')
+  @ApiOperation({ summary: 'Accept an invitation (re-checks the seat)' })
+  @ApiResponse({ status: 402, description: 'No seat available on the plan' })
+  async acceptInvitation(
+    @CurrentUser() user: JwtPayload,
+    @Param('memberId') memberId: string,
+  ) {
+    return this.propertyGroupsService.acceptInvitation(user.sub, memberId);
+  }
+
+  @Post('invitations/:memberId/decline')
+  @HttpCode(HttpStatus.OK)
+  @SystemScope('declines only an invitation addressed to the caller')
+  @ApiOperation({ summary: 'Decline an invitation' })
+  async declineInvitation(
+    @CurrentUser() user: JwtPayload,
+    @Param('memberId') memberId: string,
+  ) {
+    return this.propertyGroupsService.declineInvitation(user.sub, memberId);
+  }
+
   @Patch(':pgId')
   @UseGuards(OrgRoleGuard)
   @OrgRoles('OWNER')
@@ -88,7 +125,8 @@ export class PropertyGroupsController {
   }
 
   @Post(':pgId/members')
-  @UseGuards(OrgRoleGuard)
+  @UseGuards(PlanAccessGuard, OrgRoleGuard)
+  @RequirePaidFeature(PERMISSION_CODES.MEMBER_INVITE)
   @OrgRoles('OWNER')
   @ApiOperation({ summary: 'Invite/add member (OWNER only)' })
   @ApiResponse({ status: 201, description: 'Member added' })
@@ -103,7 +141,8 @@ export class PropertyGroupsController {
   }
 
   @Patch(':pgId/members/:mId')
-  @UseGuards(OrgRoleGuard)
+  @UseGuards(PlanAccessGuard, OrgRoleGuard)
+  @RequirePaidFeature(PERMISSION_CODES.MEMBER_ROLE_UPDATE)
   @OrgRoles('OWNER')
   @ApiOperation({ summary: 'Update member role (OWNER only)' })
   @ApiResponse({ status: 200, description: 'Updated' })
@@ -116,6 +155,29 @@ export class PropertyGroupsController {
     @Body() dto: UpdateMemberRoleDto,
   ) {
     return this.propertyGroupsService.updateMemberRole(
+      pgId,
+      mId,
+      user.sub,
+      dto,
+    );
+  }
+
+  @Put(':pgId/members/:mId/property-access')
+  @UseGuards(OrgRoleGuard)
+  @OrgRoles('OWNER')
+  @ApiOperation({
+    summary: 'Set which properties a staff member can work in',
+    description:
+      'Replaces the member’s property list. STAFF only: owners and ' +
+      'administrators always see every property.',
+  })
+  async setMemberPropertyAccess(
+    @Param('pgId') pgId: string,
+    @Param('mId') mId: string,
+    @CurrentUser() user: JwtPayload,
+    @Body() dto: SetPropertyAccessDto,
+  ) {
+    return this.propertyGroupsService.setMemberPropertyAccess(
       pgId,
       mId,
       user.sub,
@@ -178,7 +240,10 @@ export class PropertyGroupsController {
   @ApiOperation({ summary: 'Get overview statistics for landlord dashboard' })
   @ApiResponse({ status: 200, description: 'Overview statistics' })
   @ApiResponse({ status: 403, description: 'Forbidden' })
-  async getOverviewStats(@Param('pgId') pgId: string) {
-    return this.propertyGroupsService.getOverviewStats(pgId);
+  async getOverviewStats(
+    @Param('pgId') pgId: string,
+    @AllowedPropertyIds() allowed: AllowedProperties,
+  ) {
+    return this.propertyGroupsService.getOverviewStats(pgId, allowed);
   }
 }

@@ -19,6 +19,14 @@ import { OrgScopeGuard } from '../common/guards/org-scope.guard';
 import { SystemScope } from '../common/scope/system-scope.decorator';
 import { GetUser } from '../common/decorators/get-user.decorator';
 import { UserRole, UserType } from '../generated/prisma/client';
+import { AdminPermissionGuard } from '../admin/access/admin-permission.guard';
+import {
+  CurrentAdminAccess,
+  RequirePermission,
+} from '../admin/access/require-permission.decorator';
+import { ADMIN_PERMISSION_CODES } from '../admin/access/admin-permission-codes';
+import type { AdminAccess } from '../admin/access/admin-access';
+import { UpdateRolePermissionAccessDto } from './dto/update-role-permission-access.dto';
 import { AdminSettingsService } from './admin-settings.service';
 import { CreateAccessMenuDto } from './dto/create-access-menu.dto';
 import { CreateAccessRoleDto } from './dto/create-access-role.dto';
@@ -29,7 +37,13 @@ import { UpdateRoleMenuAccessDto } from './dto/update-role-menu-access.dto';
 
 @ApiTags('Admin Settings')
 @Controller('admin/settings')
-@UseGuards(JwtAuthGuard, RolesGuard, UserTypeGuard, OrgScopeGuard)
+@UseGuards(
+  JwtAuthGuard,
+  RolesGuard,
+  UserTypeGuard,
+  OrgScopeGuard,
+  AdminPermissionGuard,
+)
 @Roles(UserRole.ADMIN)
 @UserTypes(UserType.SYSTEM_ADMIN)
 // Roles and menus are platform-wide catalogs, not organization data.
@@ -39,11 +53,13 @@ export class AdminSettingsController {
   constructor(private readonly service: AdminSettingsService) {}
 
   @Get('menus')
+  @RequirePermission(ADMIN_PERMISSION_CODES.MENU_VIEW)
   async listMenus(@Query() query: ListAccessQueryDto) {
     return this.service.listMenus(query);
   }
 
   @Post('menus')
+  @RequirePermission(ADMIN_PERMISSION_CODES.MENU_MANAGE)
   async createMenu(
     @Body() dto: CreateAccessMenuDto,
     @GetUser('id') userId: string,
@@ -52,11 +68,13 @@ export class AdminSettingsController {
   }
 
   @Get('menus/:id')
+  @RequirePermission(ADMIN_PERMISSION_CODES.MENU_VIEW)
   async getMenu(@Param('id') id: string) {
     return this.service.getMenu(id);
   }
 
   @Patch('menus/:id')
+  @RequirePermission(ADMIN_PERMISSION_CODES.MENU_MANAGE)
   async updateMenu(
     @Param('id') id: string,
     @Body() dto: UpdateAccessMenuDto,
@@ -66,21 +84,25 @@ export class AdminSettingsController {
   }
 
   @Patch('menus/:id/archive')
+  @RequirePermission(ADMIN_PERMISSION_CODES.MENU_MANAGE)
   async archiveMenu(@Param('id') id: string, @GetUser('id') userId: string) {
     return this.service.archiveMenu(id, userId);
   }
 
   @Patch('menus/:id/restore')
+  @RequirePermission(ADMIN_PERMISSION_CODES.MENU_MANAGE)
   async restoreMenu(@Param('id') id: string, @GetUser('id') userId: string) {
     return this.service.restoreMenu(id, userId);
   }
 
   @Get('roles')
+  @RequirePermission(ADMIN_PERMISSION_CODES.ROLE_VIEW)
   async listRoles(@Query() query: ListAccessQueryDto) {
     return this.service.listRoles(query);
   }
 
   @Post('roles')
+  @RequirePermission(ADMIN_PERMISSION_CODES.ROLE_MANAGE)
   async createRole(
     @Body() dto: CreateAccessRoleDto,
     @GetUser('id') userId: string,
@@ -89,11 +111,13 @@ export class AdminSettingsController {
   }
 
   @Get('roles/:id')
+  @RequirePermission(ADMIN_PERMISSION_CODES.ROLE_VIEW)
   async getRole(@Param('id') id: string) {
     return this.service.getRole(id);
   }
 
   @Patch('roles/:id')
+  @RequirePermission(ADMIN_PERMISSION_CODES.ROLE_MANAGE)
   async updateRole(
     @Param('id') id: string,
     @Body() dto: UpdateAccessRoleDto,
@@ -103,26 +127,47 @@ export class AdminSettingsController {
   }
 
   @Patch('roles/:id/archive')
+  @RequirePermission(ADMIN_PERMISSION_CODES.ROLE_MANAGE)
   async archiveRole(@Param('id') id: string, @GetUser('id') userId: string) {
     return this.service.archiveRole(id, userId);
   }
 
   @Patch('roles/:id/restore')
+  @RequirePermission(ADMIN_PERMISSION_CODES.ROLE_MANAGE)
   async restoreRole(@Param('id') id: string, @GetUser('id') userId: string) {
     return this.service.restoreRole(id, userId);
   }
 
   @Get('roles/:id/access')
+  @RequirePermission(ADMIN_PERMISSION_CODES.ROLE_VIEW)
   async getRoleAccess(@Param('id') id: string) {
     return this.service.getRoleAccess(id);
   }
 
   @Put('roles/:id/access/menus')
+  @RequirePermission(ADMIN_PERMISSION_CODES.ROLE_MANAGE)
   async updateRoleMenuAccess(
     @Param('id') id: string,
     @Body() dto: UpdateRoleMenuAccessDto,
     @GetUser('id') userId: string,
   ) {
     return this.service.updateRoleMenuAccess(id, dto, userId);
+  }
+
+  @Get('permissions')
+  @RequirePermission(ADMIN_PERMISSION_CODES.ROLE_VIEW)
+  async listPermissions() {
+    return this.service.listPermissions();
+  }
+
+  @Put('roles/:id/access/permissions')
+  @RequirePermission(ADMIN_PERMISSION_CODES.ROLE_MANAGE)
+  async updateRolePermissionAccess(
+    @Param('id') id: string,
+    @Body() dto: UpdateRolePermissionAccessDto,
+    @GetUser('id') userId: string,
+    @CurrentAdminAccess() access: AdminAccess,
+  ) {
+    return this.service.updateRolePermissionAccess(id, dto, userId, access);
   }
 }

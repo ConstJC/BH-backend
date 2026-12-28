@@ -27,9 +27,9 @@ Mermaid renders in GitHub, GitLab, and VS Code (Markdown Preview Mermaid Support
 | Class | Meaning | Models |
 |---|---|---|
 | `ROOT` | Its own `id` *is* the scope key | `PropertyGroup` |
-| `STRICT` | Every row belongs to exactly one org | `PropertyGroupMember`, `Subscription`, `SubscriptionInvoice`, `Property`, `Unit`, `UnitSlot`, `Tenant`, `Lease`, `LeaseRentSchedule`, `LeaseDocument`, `Invoice`, `InvoiceLine`, `Payment`, `PaymentAllocation`, `PaymentTransaction`, `DepositLedger`, `MoveOutInspection`, `UnitAddon`, `UtilityReading`, `Inquiry`, `AuditTrail`, `InvoiceBalanceView`, `UtilityReadingView` |
+| `STRICT` | Every row belongs to exactly one org | `PropertyGroupMember`, `PropertyMemberAccess`, `Subscription`, `SubscriptionInvoice`, `Property`, `Unit`, `UnitSlot`, `Tenant`, `Lease`, `LeaseRentSchedule`, `LeaseDocument`, `Invoice`, `InvoiceLine`, `Payment`, `PaymentAllocation`, `PaymentRefund`, `PaymentTransaction`, `DepositLedger`, `MoveOutInspection`, `UnitAddon`, `UtilityReading`, `Inquiry`, `AuditTrail`, `InvoiceBalanceView`, `UtilityReadingView` |
 | `SHARED` | `propertyGroupId` nullable; `NULL` = platform-wide. Orgs *read* own + platform rows, *write* only their own | `UnitAddonCatalog`, `Notification` |
-| *(global)* | Not listed → unscoped | `User`, `RefreshToken`, `UserAddress`, `OrgRole`, `SubscriptionPlan`, `SubscriptionEvent`, `FeatureMenu`, `FeaturePermission`, `SubscriptionPlanMenu`, `SubscriptionPlanPermission`, `AccessRole`, `AccessMenu`, `AccessRoleMenu` |
+| *(global)* | Not listed → unscoped | `User`, `RefreshToken`, `UserAddress`, `OrgRole`, `SubscriptionPlan`, `SubscriptionEvent`, `FeatureMenu`, `FeaturePermission`, `SubscriptionPlanMenu`, `SubscriptionPlanPermission`, `AccessRole`, `AccessMenu`, `AccessRoleMenu`, `AccessPermission`, `AccessRolePermission`, `UserAccessRole` |
 
 ---
 
@@ -75,7 +75,10 @@ erDiagram
     Subscription ||--o{ SubscriptionEvent : "logs"
     SubscriptionPlan }o--o{ FeatureMenu : "via SubscriptionPlanMenu"
     SubscriptionPlan }o--o{ FeaturePermission : "via SubscriptionPlanPermission"
-    AccessRole }o--o{ AccessMenu : "via AccessRoleMenu (config only)"
+    AccessRole }o--o{ AccessMenu : "via AccessRoleMenu"
+    AccessRole }o--o{ AccessPermission : "via AccessRolePermission"
+    User ||--o{ UserAccessRole : "team roles (SYSTEM_ADMIN only)"
+    AccessRole ||--o{ UserAccessRole : "held by"
 
     PropertyGroup ||--o{ Property : "owns"
     Property ||--o{ Unit : "contains"
@@ -110,6 +113,7 @@ erDiagram
     UtilityReading }o--o| InvoiceLine : "billed on"
     Lease ||--o{ Payment : "paid via"
     Payment ||--o{ PaymentAllocation : "allocated"
+    Payment ||--o{ PaymentRefund : "refunded by"
     Invoice ||--o{ PaymentAllocation : "settled by"
     Payment ||--o{ PaymentTransaction : "gateway attempts"
     Invoice |o--o{ DepositLedger : "applied to rent"
@@ -154,7 +158,14 @@ erDiagram
         int defaultGraceDays
         int defaultBillingCutoffDays
         enum defaultProrationMethod
-        bool isSuspended
+        bool isSuspended "admin hold; nonpayment is Subscription.status"
+        enum suspensionReason "SECURITY|FRAUD|TERMS_VIOLATION|ADMINISTRATIVE_REVIEW|OTHER"
+        datetime suspendedAt
+        string suspendedBy FK "User, SET NULL"
+        string suspensionNote
+        datetime reinstatedAt
+        string reinstatedBy FK "User, SET NULL"
+        datetime trialConsumedAt "once-per-org trial marker"
         string createdBy FK
     }
     OrgRole {
@@ -167,15 +178,27 @@ erDiagram
         string userId FK
         string roleId FK
         datetime acceptedAt "NULL = pending invite"
+        boolean hasAllProperties "default true; false = only PropertyMemberAccess rows (STAFF only)"
+    }
+    PropertyMemberAccess {
+        string id PK
+        string propertyGroupId FK
+        string memberId FK
+        string propertyId FK
+        datetime createdAt
     }
     User ||--o{ RefreshToken : has
     User ||--o{ PropertyGroup : creates
     User ||--o{ PropertyGroupMember : joins
     PropertyGroup ||--o{ PropertyGroupMember : has
     OrgRole ||--o{ PropertyGroupMember : grants
+    PropertyGroupMember ||--o{ PropertyMemberAccess : "limited to"
+    Property ||--o{ PropertyMemberAccess : "visible to"
 ```
 
 A user is **platform-typed** (`userType`) and **org-roled** (`OrgRole` via membership). A pending invite (`acceptedAt IS NULL`) gets 403 from `OrgScopeGuard`; a non-member gets 404.
+
+**Property-scoped staff.** `PropertyGroupMember.hasAllProperties` defaults to `true`. A STAFF member with `false` only reaches the properties listed in `PropertyMemberAccess` (hard-deletable join, unique per member and property). `OrgScopeGuard` resolves the list once per request (`request.allowedPropertyIds`, `null` = all) and services filter with `common/helpers/property-access.helper.ts`. Out-of-scope records answer 404, never 403. OWNER and ADMIN are never narrowed. Owners set it at invite time (`hasAllProperties` or `propertyIds`, required for STAFF) or later with `PUT /property-groups/:pgId/members/:mId/property-access`.
 
 ### 4.2 Subscription, plan entitlements, and access roles
 
@@ -191,7 +214,8 @@ erDiagram
         int propertyLimit
         int unitLimit
         int unitLimitPerProperty
-        int tenantLimit
+        int tenantLimit "0 = unlimited on every catalog plan"
+        int memberLimit "staff seats incl. owner, 0 = unlimited"
         int accessPolicyVersion "bump to bust entitlement cache"
         bool isPublic
         bool isActive
@@ -202,6 +226,7 @@ erDiagram
         string subscriptionPlanId FK
         enum status "TRIALING|ACTIVE|PAST_DUE|GRACE|SUSPENDED|CANCELED|EXPIRED"
         enum provisioningMode "SELF_SERVE | ADMIN_ASSIGNED | COMPLIMENTARY"
+        decimal priceAmount "price paid; NULL = plan list price"
         datetime currentPeriodEnd
         bool isOverLimit
     }
@@ -244,15 +269,30 @@ erDiagram
         string routePattern
         bool isVisible
     }
+    AccessPermission {
+        string id PK
+        string code UK "ADMIN_USER_EDIT ..."
+        string label
+        string groupName
+        bool isActive
+    }
+    UserAccessRole {
+        string userId FK
+        string roleId FK
+        string assignedBy
+        datetime assignedAt
+    }
     SubscriptionPlan ||--o{ Subscription : defines
     Subscription ||--o{ SubscriptionInvoice : bills
     Subscription ||--o{ SubscriptionEvent : logs
     SubscriptionPlan }o--o{ FeatureMenu : "SubscriptionPlanMenu"
     SubscriptionPlan }o--o{ FeaturePermission : "SubscriptionPlanPermission"
     AccessRole }o--o{ AccessMenu : "AccessRoleMenu"
+    AccessRole }o--o{ AccessPermission : "AccessRolePermission"
+    AccessRole ||--o{ UserAccessRole : "held by"
 ```
 
-> **Two separate catalogs.** `FeatureMenu`/`FeaturePermission` gate **landlord features by plan** (read by `PlanAccessGuard`). `AccessRole`/`AccessMenu` are the **Settings → Roles/Menus** config tables — nothing assigns them to users or enforces them yet ([DECISIONS.md D-04](DECISIONS.md)). Do not merge them.
+> **Two separate catalogs.** `FeatureMenu`/`FeaturePermission` gate **landlord features by plan** (read by `PlanAccessGuard`). `AccessRole`/`AccessMenu`/`AccessPermission` are the **RentHub team's** roles, screens and actions; `UserAccessRole` gives them to `SYSTEM_ADMIN` users and `AdminPermissionGuard` enforces them ([DECISIONS.md D-17](DECISIONS.md)). A person's access is the union over all roles they hold; only `SYSTEM_ADMIN` users may have rows (checked in the service, not the database). Migration `20261228100000_team_roles` backfills every existing `SYSTEM_ADMIN` user to `SUPER_ADMIN`. Do not merge the two catalogs.
 
 ### 4.3 Property → Unit → Slot, add-ons, meter readings
 
@@ -454,6 +494,17 @@ erDiagram
         string invoiceId FK
         decimal amount "SUM <= payment.amount (trigger)"
     }
+    PaymentRefund {
+        string id PK
+        string paymentId FK
+        decimal amount "SUM per payment <= payment.amount (trigger); append-only"
+        enum method "how the money went back"
+        datetime refundedAt
+        string reason
+        string reference
+        string proofUrl
+        string recordedBy FK
+    }
     PaymentTransaction {
         string id PK
         string paymentId FK
@@ -491,6 +542,8 @@ erDiagram
 ```
 
 `Invoice.balance` is a **GENERATED** column — read it via `InvoiceBalanceView`. Payments are *receipts*; `PaymentAllocation` decides which invoice each peso settles (partial payments, credit, refunds that reverse allocations).
+
+`PaymentRefund` is **append-only**: triggers reject UPDATE and DELETE (a cascade from a parent delete is allowed) and reject any insert that would push a payment's total refunds above its captured amount. The refund endpoint refunds the whole remaining amount; partial refunds need a rule for which allocations to reverse and are not built. Deposit settlements are not refunds; they stay in `DepositLedger`.
 
 ### 4.5 Cross-cutting
 

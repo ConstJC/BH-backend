@@ -24,6 +24,23 @@ async function main() {
     await client.query(`DELETE FROM access_roles WHERE code LIKE 'ZZTEST\\_%'`);
     await client.query(`DELETE FROM access_menus WHERE code LIKE 'ZZTEST\\_%'`);
 
+    // Fixture plans are named "Plan <slug>" with slug "plan-<slug>". They are
+    // not tied to an org row, so they outlive a run whose teardown failed, and
+    // this must run even when no org or user is left (the early return below).
+    const fixturePlans = `SELECT id FROM subscription_plans WHERE slug LIKE 'plan-%' AND "planName" LIKE 'Plan %'`;
+    await client.query(
+      `DELETE FROM subscription_events WHERE "fromPlanId" IN (${fixturePlans}) OR "toPlanId" IN (${fixturePlans})`,
+    );
+    await client.query(
+      `DELETE FROM subscriptions WHERE "subscriptionPlanId" IN (${fixturePlans})`,
+    );
+    const removedPlans = await client.query(
+      `DELETE FROM subscription_plans WHERE slug LIKE 'plan-%' AND "planName" LIKE 'Plan %'`,
+    );
+    if (removedPlans.rowCount) {
+      console.log(`\u2713 removed ${removedPlans.rowCount} fixture plan(s)`);
+    }
+
     const { rows: orgs } = await client.query<{ id: string }>(
       `SELECT id FROM property_groups WHERE "groupName" LIKE 'Org %'`,
     );
@@ -55,9 +72,6 @@ async function main() {
     // what makes deleting them here safe against real catalog entries.
     await client.query(
       `DELETE FROM unit_addon_catalog WHERE name LIKE '${TEST_ADDON_PREFIX}%'`,
-    );
-    await client.query(
-      `DELETE FROM subscription_plans WHERE slug LIKE 'plan-%' AND "planName" LIKE 'Plan %'`,
     );
 
     console.log(
