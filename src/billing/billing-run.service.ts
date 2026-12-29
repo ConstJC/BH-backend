@@ -12,6 +12,7 @@ import { lateFee } from '../common/billing/proration.util';
 import {
   cutoffDateFor,
   isOnOrAfter,
+  invoiceDueDate,
   isOnOrBefore,
   overdueOnOrAfter,
   periodsThrough,
@@ -278,6 +279,7 @@ export class BillingRunService {
           select: {
             billingCutoffDays: true,
             leaseNumber: true,
+            moveInDate: true,
             tenant: { select: { userId: true } },
           },
         },
@@ -311,7 +313,11 @@ export class BillingRunService {
               : InvoiceStatus.ISSUED,
             invoiceNumber,
             issuedAt: new Date(),
-            dueDate: draft.periodStart,
+            // Due when the period opens, but never before the tenant moves in.
+            dueDate: invoiceDueDate(
+              { periodStart: draft.periodStart, periodEnd: draft.periodEnd },
+              draft.lease.moveInDate,
+            ),
             version: { increment: 1 },
           },
         });

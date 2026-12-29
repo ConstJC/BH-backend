@@ -223,6 +223,21 @@ export function dueDateFor(
 }
 
 /**
+ * The due date to stamp on an invoice at issue.
+ *
+ * Normally the period's first day. The first cycle of a mid-cycle move-in
+ * covers the whole month, so its first day can fall before the tenant moved
+ * in; a bill cannot be due before the lease starts, so it is due on move-in.
+ */
+export function invoiceDueDate(
+  period: BillingPeriod,
+  moveInDate?: Date | null,
+): Date {
+  const due = dueDateFor(period);
+  return moveInDate && moveInDate.getTime() > due.getTime() ? moveInDate : due;
+}
+
+/**
  * The first day an unpaid invoice counts as overdue: due date + grace days.
  *
  * The overdue scan compares against this, so it covers every unpaid issued

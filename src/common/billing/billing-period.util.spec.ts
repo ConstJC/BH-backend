@@ -5,6 +5,7 @@ import {
   daysInMonth,
   dueDateFor,
   firstPeriod,
+  invoiceDueDate,
   isOnOrAfter,
   isOnOrBefore,
   isSameDay,
@@ -158,6 +159,19 @@ describe('billing period arithmetic', () => {
       const period = periodContaining(d('2026-09-10'), 1);
       expect(iso(dueDateFor(period))).toBe('2026-09-01');
       expect(iso(dueDateFor(period, 4))).toBe('2026-09-05');
+    });
+
+    it('is due on move-in when the first cycle opened before the tenant arrived', () => {
+      // Moves in 25 Nov; the first invoice covers the whole November cycle.
+      const period = periodContaining(d('2026-11-25'), 1);
+      expect(iso(invoiceDueDate(period, d('2026-11-25')))).toBe('2026-11-25');
+    });
+
+    it('keeps the period start when the move-in is on or before it', () => {
+      const period = periodContaining(d('2026-11-25'), 1);
+      expect(iso(invoiceDueDate(period, d('2026-11-01')))).toBe('2026-11-01');
+      expect(iso(invoiceDueDate(period, d('2026-10-20')))).toBe('2026-11-01');
+      expect(iso(invoiceDueDate(period, null))).toBe('2026-11-01');
     });
 
     it('keeps grace separate from the due date the tenant is shown', () => {

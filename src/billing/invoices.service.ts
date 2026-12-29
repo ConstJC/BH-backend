@@ -27,7 +27,7 @@ import {
   ZERO,
 } from '../common/money/money.util';
 import {
-  dueDateFor,
+  invoiceDueDate,
   periodContaining,
   startOfDay,
   todayInTimezone,
@@ -333,6 +333,7 @@ export class InvoicesService {
       where: { id: invoice.leaseId },
       select: {
         leaseNumber: true,
+        moveInDate: true,
         tenant: { select: { userId: true, firstName: true } },
       },
     });
@@ -359,10 +360,13 @@ export class InvoicesService {
           issuedAt: new Date(),
           // Due when the period opens. gracePeriodDays is applied by the
           // overdue scan, not folded into the date the tenant is shown.
-          dueDate: dueDateFor({
-            periodStart: invoice.periodStart,
-            periodEnd: invoice.periodEnd,
-          }),
+          dueDate: invoiceDueDate(
+            {
+              periodStart: invoice.periodStart,
+              periodEnd: invoice.periodEnd,
+            },
+            lease.moveInDate,
+          ),
           // Snapshotted at issue, so a later currency change cannot
           // reinterpret this invoice.
           currencyCode: org.currencyCode,

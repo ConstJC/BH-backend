@@ -26,6 +26,7 @@
 | Org isolation | middleware + guard + Prisma extension; route-coverage e2e |
 
 - **Vacancy view:** unit list rows include `vacantSince` (`properties/vacancy.util.ts`, unit-tested); the landlord Overview shows a "Vacant now" panel with a Create lease shortcut.
+- **First-invoice due date:** an invoice is due on its period start, or on the move-in date when the tenant moves in after the cycle opens (`invoiceDueDate`), so a mid-cycle first bill is never overdue before the lease starts. `vacantSince` restarts when a unit returns from maintenance or not-available.
 
 ## Partial
 
