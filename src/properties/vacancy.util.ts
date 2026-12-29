@@ -1,0 +1,20 @@
+/** The day a lease stopped holding its unit: move-out, else termination, else its end. */
+type EndedLease = {
+  moveOutDate: Date | null;
+  terminatedAt: Date | null;
+  endDate: Date | null;
+};
+
+/**
+ * When an empty unit became empty: the most recent day a lease ended on it, or
+ * the day the unit was added when it has never been let. Lets the landlord see
+ * "vacant for 12 days" instead of only "vacant".
+ */
+export function vacantSinceOf(createdAt: Date, ended: EndedLease[]): Date {
+  let latest = createdAt;
+  for (const lease of ended) {
+    const day = lease.moveOutDate ?? lease.terminatedAt ?? lease.endDate;
+    if (day && day.getTime() > latest.getTime()) latest = day;
+  }
+  return latest;
+}

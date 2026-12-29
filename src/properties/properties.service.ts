@@ -27,6 +27,7 @@ import { UpdateUnitDto } from './dto/update-unit.dto';
 import { PaginationDto, PaginationMeta } from '../common/dto/pagination.dto';
 import { StorageService } from '../storage/storage.service';
 import { countSpaces } from '../common/helpers/space-usage.helper';
+import { vacantSinceOf } from './vacancy.util';
 
 @Injectable()
 export class PropertiesService {
@@ -426,7 +427,7 @@ export class PropertiesService {
       return PropertiesService.withCurrentLease(row);
     });
     const meta: PaginationMeta = { page, limit, total };
-    return { data, meta };
+    return { data: await this.withVacantSince(data), meta };
   }
 
   async findUnitsByPropertyGroup(
@@ -475,7 +476,58 @@ export class PropertiesService {
     });
 
     const meta: PaginationMeta = { page, limit, total };
-    return { data, meta };
+    return { data: await this.withVacantSince(data), meta };
+  }
+
+  /**
+   * Adds `vacantSince` to the rows that are empty right now (status AVAILABLE),
+   * from one query for the whole page. Other rows carry null.
+   */
+  private async withVacantSince<
+    T extends { id: string; status: UnitStatus; createdAt: Date },
+  >(rows: T[]): Promise<Array<T & { vacantSince: Date | null }>> {
+    const empty = rows.filter((row) => row.status === UnitStatus.AVAILABLE);
+    const byUnit = new Map<
+      string,
+      Array<{
+        moveOutDate: Date | null;
+        terminatedAt: Date | null;
+        endDate: Date | null;
+      }>
+    >();
+    if (empty.length > 0) {
+      const ended = await this.prisma.lease.findMany({
+        where: {
+          unitId: { in: empty.map((row) => row.id) },
+          status: {
+            in: [
+              LeaseStatus.EXPIRED,
+              LeaseStatus.TERMINATED,
+              LeaseStatus.CLOSED,
+            ],
+          },
+          deletedAt: null,
+        },
+        select: {
+          unitId: true,
+          moveOutDate: true,
+          terminatedAt: true,
+          endDate: true,
+        },
+      });
+      for (const lease of ended) {
+        const list = byUnit.get(lease.unitId) ?? [];
+        list.push(lease);
+        byUnit.set(lease.unitId, list);
+      }
+    }
+    return rows.map((row) => ({
+      ...row,
+      vacantSince:
+        row.status === UnitStatus.AVAILABLE
+          ? vacantSinceOf(row.createdAt, byUnit.get(row.id) ?? [])
+          : null,
+    }));
   }
 
   async findUnitById(unitId: string, allowed: AllowedProperties = null) {

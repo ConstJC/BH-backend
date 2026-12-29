@@ -70,6 +70,8 @@ Envelopes: [ARCHITECTURE.md §9](ARCHITECTURE.md). Pipeline and guard semantics:
 | POST · PATCH | `/units/:unitId/slots[/:slotId]` | — | `UNIT_UPDATE` |
 | DELETE | `/units/:unitId/slots/:slotId` | O | `UNIT_DELETE` |
 
+> Unit list rows (`/units`, `/properties/:propId/units`) carry `vacantSince` (ISO date) for AVAILABLE units: the latest move-out, termination or end date of a past lease, else the day the unit was added. Null for any other status. Lists are paginated (`limit` up to 100); the frontend pages through so vacancy counts are never capped at 20.
+
 Image upload: Multer, local `uploads/` (served at `/uploads`) — dev only, see STATUS.md.
 
 ## Tenants — `/property-groups/:pgId/tenants` (JWT, T: LANDLORD/SYSTEM_ADMIN, P menu `LANDLORD_TENANTS`)
