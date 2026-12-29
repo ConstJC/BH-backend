@@ -521,11 +521,41 @@ export class PropertiesService {
         byUnit.set(lease.unitId, list);
       }
     }
+    // A unit set back to AVAILABLE after maintenance or "not available" is
+    // lettable from that day, not from its last tenant's move-out.
+    const returned = new Map<string, Date>();
+    if (empty.length > 0) {
+      const audits = await this.prisma.auditTrail.findMany({
+        where: {
+          tableName: 'units',
+          action: AuditAction.UPDATE,
+          recordId: { in: empty.map((row) => row.id) },
+          newValues: { path: ['status'], equals: UnitStatus.AVAILABLE },
+          OR: [
+            { oldValues: { path: ['status'], equals: UnitStatus.MAINTENANCE } },
+            {
+              oldValues: { path: ['status'], equals: UnitStatus.NOT_AVAILABLE },
+            },
+          ],
+        },
+        select: { recordId: true, createdAt: true },
+        orderBy: { createdAt: 'desc' },
+      });
+      for (const audit of audits) {
+        if (!returned.has(audit.recordId)) {
+          returned.set(audit.recordId, audit.createdAt);
+        }
+      }
+    }
     return rows.map((row) => ({
       ...row,
       vacantSince:
         row.status === UnitStatus.AVAILABLE
-          ? vacantSinceOf(row.createdAt, byUnit.get(row.id) ?? [])
+          ? vacantSinceOf(
+              row.createdAt,
+              byUnit.get(row.id) ?? [],
+              returned.get(row.id) ?? null,
+            )
           : null,
     }));
   }

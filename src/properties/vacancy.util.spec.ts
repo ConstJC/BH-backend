@@ -46,4 +46,24 @@ describe('vacantSinceOf', () => {
       vacantSinceOf(d('2026-09-01'), [lease({ moveOutDate: d('2026-02-01') })]),
     ).toEqual(d('2026-09-01'));
   });
+
+  it('restarts the count when the unit came back from maintenance', () => {
+    expect(
+      vacantSinceOf(
+        d('2026-01-01'),
+        [lease({ moveOutDate: d('2026-05-01') })],
+        d('2026-08-10'),
+      ),
+    ).toEqual(d('2026-08-10'));
+  });
+
+  it('ignores a maintenance return that is older than the last move-out', () => {
+    expect(
+      vacantSinceOf(
+        d('2026-01-01'),
+        [lease({ moveOutDate: d('2026-09-01') })],
+        d('2026-03-01'),
+      ),
+    ).toEqual(d('2026-09-01'));
+  });
 });
