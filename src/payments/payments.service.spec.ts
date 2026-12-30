@@ -4,6 +4,10 @@ import { InvoicesService } from '../billing/invoices.service';
 import { PaymentsService } from './payments.service';
 import type { PrismaService } from '../prisma/prisma.service';
 
+jest.mock('../deposits/deposit-collection', () => ({
+  recordDepositCollected: jest.fn().mockResolvedValue(undefined),
+}));
+
 jest.mock('../common/helpers/audit.helper', () => ({
   createAuditTrail: jest.fn().mockResolvedValue(undefined),
 }));

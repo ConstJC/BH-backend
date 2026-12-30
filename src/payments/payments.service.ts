@@ -26,6 +26,7 @@ import {
   unallocatedAmount,
   validatePlan,
 } from './payment-allocation';
+import { recordDepositCollected } from '../deposits/deposit-collection';
 import type { RecordPaymentDto } from './dto/record-payment.dto';
 import type { ReallocatePaymentDto } from './dto/reallocate-payment.dto';
 import type { RejectPaymentDto } from './dto/reject-payment.dto';
@@ -525,7 +526,7 @@ export class PaymentsService {
         .map((row) => row.invoiceId)
         .filter((id) => !plan.some((entry) => entry.invoiceId === id));
       for (const invoiceId of orphaned) {
-        await InvoicesService.refreshStatus(tx, invoiceId);
+        await this.settleInvoice(tx, invoiceId, userId);
       }
 
       await createAuditTrail(tx as never, {
@@ -660,7 +661,7 @@ export class PaymentsService {
 
       // Every invoice the money had settled goes back to owing what it lost.
       for (const invoiceId of new Set(reversed.map((r) => r.invoiceId))) {
-        await InvoicesService.refreshStatus(tx, invoiceId);
+        await this.settleInvoice(tx, invoiceId, userId);
       }
 
       await createAuditTrail(tx as never, {
@@ -711,8 +712,21 @@ export class PaymentsService {
           allocatedBy: userId,
         } as never,
       });
-      await InvoicesService.refreshStatus(tx, entry.invoiceId);
+      await this.settleInvoice(tx, entry.invoiceId, userId);
     }
+  }
+
+  /**
+   * After money moves on an invoice: refresh its status, then make sure a paid
+   * security deposit is on the deposit ledger.
+   */
+  private async settleInvoice(
+    tx: Prisma.TransactionClient,
+    invoiceId: string,
+    userId: string,
+  ) {
+    await InvoicesService.refreshStatus(tx, invoiceId);
+    await recordDepositCollected(tx, invoiceId, userId);
   }
 
   private async requirePayment(paymentId: string) {

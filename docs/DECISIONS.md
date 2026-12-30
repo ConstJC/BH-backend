@@ -115,3 +115,9 @@ Format: **Decision** · **Why** · **How to apply** · **Source** (where the evi
 - **Not built:** main meter with a provider-bill residual, estimated readings, a caretaker role, reading reminders (no scheduler, D-06). The "share the provider's bill" helper only divides the bill by the units read and saves the result as the rate.
 - **Source:** `src/utilities/setup.service.ts`, `RunsService.settleAfterReadings`, `MetersService.recordBatch`; spec "Simpler water and electricity" (approved 2026-12-28).
 
+
+### D-19 · A paid security deposit reaches the ledger by itself
+- **Decision:** when payment money lands on an invoice that has a `SECURITY_DEPOSIT` line, the deposit ledger gets a `COLLECTED` entry for what has been paid toward it. The deposit counts as paid first, so a part payment of the move-in bill covers the deposit before the advance rent. It runs inside the payment transaction after the invoice is refreshed (record, confirm, re-allocate, refund) and writes only the difference between what the lease's invoices show paid toward the deposit and what is already collected, so it is safe to repeat and safe next to a manual entry.
+- **Why:** paying the deposit bill settled the invoice but left the ledger at 0, so deductions, refunds and the close gate could not be used without a manual entry.
+- **Limits:** it never reverses. If a deposit payment is refunded or moved to another invoice, the landlord records the matching ledger entry (the ledger is append-only). Renewal carry-forwards are a different origin and are not counted. A deposit received outside an invoice is still recorded by hand with `POST .../deposit/entries` (`COLLECTED`).
+- **Source:** `src/deposits/deposit-collection.ts`, `PaymentsService.settleInvoice`.

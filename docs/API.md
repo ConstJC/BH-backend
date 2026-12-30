@@ -131,6 +131,8 @@ No `OrgRoleGuard`: any accepted member passes (plan permission still applies).
 | POST | `/leases/:leaseId/inspection` | O A |
 | GET | `/deposits/pending` | O A S |
 
+`COLLECTED` entries are written automatically when a payment settles a lease's `SECURITY_DEPOSIT` invoice line (D-19). Post a `COLLECTED` entry by hand only for a deposit received outside an invoice.
+
 ## Add-on catalog
 
 | Method | Path | Access |

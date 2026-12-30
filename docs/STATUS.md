@@ -26,6 +26,7 @@
 | Org isolation | middleware + guard + Prisma extension; route-coverage e2e |
 
 - **Vacancy view:** unit list rows include `vacantSince` (`properties/vacancy.util.ts`, unit-tested); the landlord Overview shows a "Vacant now" panel with a Create lease shortcut.
+- **Deposit collection:** paying the deposit line of an invoice writes the `COLLECTED` ledger entry automatically (D-19; `deposits/deposit-collection.ts`, unit-tested and checked live: a part payment then a top-up left the ledger at exactly the agreed amount). It does not reverse when a deposit payment is refunded or moved; record that by hand.
 - **First-invoice due date:** an invoice is due on its period start, or on the move-in date when the tenant moves in after the cycle opens (`invoiceDueDate`), so a mid-cycle first bill is never overdue before the lease starts. `vacantSince` restarts when a unit returns from maintenance or not-available.
 
 ## Partial
